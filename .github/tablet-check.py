@@ -104,7 +104,12 @@ def go(name, then=2):
     w, h, dw, dh = screen()
     where = (lambda b: b[2] < w * 0.32) if dw >= 840 and dh >= 480 else (lambda b: b[3] < h * 0.16) if dw >= 600 else (lambda b: b[1] > h * 0.84)
     if name == "Settings" and dw < 840: go("Listen Now"); return tap(name, then=then)
-    return tap(name, where=where, then=then)
+    b = find(name, where=where, among=None if shut else n)
+    if b: places[(name, w, h)] = b
+    b = b or places.get((name, w, h))            # Android 9 can't say what's on screen while a field has the keys: it's where it was
+    if not b: say("  could not find", repr(name)); return False
+    press(b, then); return True
+places = {}
 
 def ready():
     for _ in range(300):
@@ -169,6 +174,35 @@ def fresh():
     r = next((box(n) for n in nodes() if re.search(r"^\d+ min$", n.get("text", "")) and h * 0.3 < box(n)[1] < h * 0.78 and (not big or box(n)[0] > w * 0.25)), None); say("  a row:", r)
     if r: shell("input tap %d %d" % (r[0] + 40 * u, r[1] - 24 * u)); nap(1.5); shot("c3-opened-meanwhile"); texts(12)
     crashes("looking for something new")
+def net(): return "".join(re.findall(r"Active default network: (\S+)", shell("dumpsys connectivity"))[:1]) or "?"
+def online(on):
+    word = "enable" if on else "disable"; shell("svc wifi %s; svc data %s" % (word, word))
+    for _ in range(20):
+        nap(2)
+        if (net() not in ("none", "?")) == on: break
+    say("  the network:", net())
+def offline():
+    """The network goes away and comes back, as it does on a tablet that's carried about."""
+    w, h, dw, dh = screen(); big = dw >= 840; x = w * (0.62 if big else 0.5); listen = lambda: len([1 for n in nodes() if n.get("text") == "Listen"])
+    row = lambda: next((box(n) for n in nodes() if re.search(r"^(\d+ h )?\d+ min( left)?$", n.get("text", "")) and h * 0.2 < box(n)[1] < h * 0.8 and (not big or box(n)[0] > w * 0.25)), None)
+    shell("am force-stop " + PKG); online(False); start(7); shot("f1-offline-home"); texts(16)
+    b = row(); say("  a row to play:", b); press(b, 9) if b else None; say("  playing without it:", media()); shot("f2-offline-playing"); go("Radio", 8); shot("f3-offline-radio")
+    say("OFFLINE says why:", bool(find("Couldn’t reach the site. Check the connection, then try again.")), "; stations:", listen())
+    online(True); nap(3); shell("input swipe %d %d %d %d 500" % (x, h * 0.3, x, h * 0.8)); nap(7); shot("f4-radio-again"); say("ONLINE  stations after pulling down:", listen())
+    b = find("Play", last=True, where=lambda b: b[1] > h * 0.7); say("  Play in the bar:", b); press(b, 9) if b else None; say("ONLINE  playing again:", media()); shot("f5-playing-again"); key(127, 1); crashes("offline and back")
+def alone():
+    """Opened for the first time without a connection, which comes later; and left for another app while it's still finding the shows, when Android 15 cuts it off."""
+    def wiped(): shell("am force-stop " + PKG); shell("pm clear " + PKG); shell("pm grant %s android.permission.POST_NOTIFICATIONS 2>/dev/null" % PKG)
+    def filled():
+        for _ in range(32):
+            nap(5); s = kept()
+            if s and all(x.get("status", "ready") != "pending" for x in s): break
+        return kept()
+    online(False); wiped(); start(20); counted("opened for the first time, offline", kept()); shot("g1-first-time-offline"); texts(14)
+    online(True); nap(8); counted("8 s after the connection came", kept()); shot("g2-connection-back"); counted("in the end", filled()); shot("g3-in-the-end"); crashes("the first time offline")
+    wiped(); start(14); counted("opened for the first time", kept()); key(3, 2)
+    for i in range(1, 5): nap(15); counted("out of sight for %d s" % (15 * i), kept())
+    start(6); counted("in front again", kept()); shot("g4-in-front-again"); counted("in the end", filled()); shot("g5-in-the-end"); crashes("left while it was looking")
 def typing(n=10):
     """Types a word into the search field the moment it has the keys, time and again, and into a field of Android's own to compare."""
     field = lambda on: next((x for x in on if x.get("class", "").endswith("EditText")), None)
@@ -185,6 +219,8 @@ def typing(n=10):
     def theirs():
         shell("am force-stop com.google.android.contacts; am force-stop com.android.contacts; am start -W -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact"); nap(3)
         if field(nodes()) is None: shell("am start -W -a android.settings.APP_SEARCH_SETTINGS"); nap(3)
+        b = find("Clear text") or find("Clear query"); press(b, 1) if b else None
+    if API == 28: say("TYPED   left out: Android 9 can't say what's in a field that has the keys"); return
     shell("am force-stop " + PKG); nap(1); start(4); rounds("ours", ours); shot("d1-typed"); key(3, 2); rounds("Android's", theirs); shot("d2-typed-in-Android"); key(3, 2); crashes("typing")
 def kept():
     """The shows on the shelf, as the app has written them down."""
@@ -209,8 +245,8 @@ def moved():
     say("  saved:", " ".join(shell("ls -l /sdcard/Download/").split()), "with", shell("grep -o '<outline' /sdcard/Download/%s | wc -l" % name).strip(), "shows"); crashes("1.2.0")
     install(NEW); start(5); go("Settings", 1.5); b = find("Library", where=lambda b: b[1] < h * 0.84 and (not big or b[0] > w * 0.25)); press(b, 1.5) if b else None; counted("1.3.0 before", kept())
     if tap("Import…", then=5):
-        b = find(name, part=True)
-        if not b: (tap("Show roots", then=2) if find("Show roots") else None); tap("Downloads", last=True, then=3); b = find(name, part=True)
+        file = lambda: find(name) or find(name, part=True, last=True); b = file()        # its name, not the button beside it that previews it
+        if not b: (tap("Show roots", then=2) if find("Show roots") else None); tap("Downloads", last=True, then=3); b = file()
         shot("e2-choosing"); press(b, 2.5) if b else texts(40); shot("e3-imported"); texts(30); counted("1.3.0 at once", kept())
     for _ in range(24):
         nap(5); now = kept()
@@ -281,7 +317,7 @@ def walk():
     # from outside: a link, and the play button once the app is closed
     say(" ".join(shell("am start -a android.intent.action.VIEW -d 'feed://feeds.simplecast.com/54nAGcIl' " + PKG).split())); nap(12); shot("29-link"); texts(24); (shell("input swipe %d %d %d %d 600" % (x, h * 0.72, x, h * 0.28)), nap(2)) if not big else None; b = next((box(n) for n in nodes() if re.match(r"^\d+ min$", n.get("text", ""))), None)
     if b: press(b, 8); say("  an episode of the previewed show:", media()); key(127, 2)
-    ended("after an episode"); key(126, 10); say("  the play button then:", media()); shell("cmd statusbar expand-notifications"); nap(2.5); shot("30-controls-with-the-app-closed"); shell("cmd statusbar collapse"); crashes("the end"); say("running:", shell("pidof " + PKG).strip()); buttons(); fresh(); typing(); moved()
+    ended("after an episode"); key(126, 10); say("  the play button then:", media()); shell("cmd statusbar expand-notifications"); nap(2.5); shot("30-controls-with-the-app-closed"); shell("cmd statusbar collapse"); crashes("the end"); say("running:", shell("pidof " + PKG).strip()); buttons(); fresh(); offline(); alone(); typing(); moved()
 
 # ---- the same big shelf in both versions: how soon it opens, how smoothly it scrolls ----
 class Quiet(http.server.SimpleHTTPRequestHandler):
