@@ -14,7 +14,9 @@ def shell(c, t=90): return sh("shell", c, t=t)
 def say(*a): print(*a, flush=True)
 nap = time.sleep
 
-def shot(name):
+pictures = True
+def shot(name, always=False):
+    if not (pictures or always): return
     try:
         raw = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout
         im = Image.open(io.BytesIO(raw)).convert("RGB")
@@ -131,7 +133,7 @@ def unblock():
 def turn(r):
     shell("settings put system accelerometer_rotation 0; settings put system user_rotation %d; cmd window user-rotation lock %d 2>/dev/null || wm user-rotation lock %d 2>/dev/null || wm set-user-rotation lock %d" % (r, r, r, r)); nap(5); say("  turned:", screen())
 def install(apk): sh("uninstall", PKG); say("install:", sh("install", "-r", apk, t=300).strip().split("\n")[-1])
-def start(then=4): o = shell("am start -W -n " + ACT); nap(then); return " ".join(o.split())
+def start(then=4): o = timed("start", ACT); nap(then); return " ".join(o.split())
 
 # ---- used by hand, with real shows from the internet ----
 def ended(tag):
@@ -190,7 +192,7 @@ def offline():
     say("OFFLINE says why:", bool(find("Couldn’t reach the site. Check the connection, then try again.")), "; stations:", listen())
     online(True); nap(3); shell("input swipe %d %d %d %d 500" % (x, h * 0.3, x, h * 0.8)); nap(7); shot("f4-radio-again"); say("ONLINE  stations after pulling down:", listen())
     b = find("Play", last=True, where=lambda b: b[1] > h * 0.7); say("  Play in the bar:", b); press(b, 9) if b else None; say("ONLINE  playing again:", media()); shot("f5-playing-again"); key(127, 1); crashes("offline and back")
-def alone():
+def alone(half=False):
     """Opened for the first time without a connection, which comes later; and left for another app while it's still finding the shows, when Android 15 cuts it off."""
     def wiped(): shell("am force-stop " + PKG); shell("pm clear " + PKG); shell("pm grant %s android.permission.POST_NOTIFICATIONS 2>/dev/null" % PKG)
     def filled():
@@ -200,6 +202,7 @@ def alone():
         return kept()
     online(False); wiped(); start(20); counted("opened for the first time, offline", kept()); shot("g1-first-time-offline"); texts(14)
     online(True); nap(8); counted("8 s after the connection came", kept()); shot("g2-connection-back"); counted("in the end", filled()); shot("g3-in-the-end"); crashes("the first time offline")
+    if half: return
     wiped(); start(14); counted("opened for the first time", kept()); key(3, 2)
     for i in range(1, 5): nap(15); counted("out of sight for %d s" % (15 * i), kept())
     start(6); counted("in front again", kept()); shot("g4-in-front-again"); counted("in the end", filled()); shot("g5-in-the-end"); crashes("left while it was looking")
@@ -252,7 +255,7 @@ def moved():
         nap(5); now = kept()
         if now and all(x.get("status", "ready") != "pending" for x in now): break
     counted("1.3.0", now); here = {x.get("feedUrl") for x in now}; say("  didn't come along:", [x["title"] for x in had if x.get("feedUrl") and x["feedUrl"] not in here]); go("Library", 3); shot("e4-library"); crashes("moving over from 1.2.0")
-def walk():
+def walk(whole=True):
     say(sh("root").strip()); nap(5); sh("wait-for-device"); install(NEW); sh("logcat", "-c"); w, h, dw, dh = screen(); big = dw >= 840
     def first(): shell("am start -W -n " + ACT); nap(1); shot("01-opening"); nap(4)
     at, f = film(first, 14, "640x400" if big else None); say("  the first opening, how light:", lights(at, f)); sheet("01-film", 6, 5); shot("02-first-moments")
@@ -317,7 +320,7 @@ def walk():
     # from outside: a link, and the play button once the app is closed
     say(" ".join(shell("am start -a android.intent.action.VIEW -d 'feed://feeds.simplecast.com/54nAGcIl' " + PKG).split())); nap(12); shot("29-link"); texts(24); (shell("input swipe %d %d %d %d 600" % (x, h * 0.72, x, h * 0.28)), nap(2)) if not big else None; b = next((box(n) for n in nodes() if re.match(r"^\d+ min$", n.get("text", ""))), None)
     if b: press(b, 8); say("  an episode of the previewed show:", media()); key(127, 2)
-    ended("after an episode"); key(126, 10); say("  the play button then:", media()); shell("cmd statusbar expand-notifications"); nap(2.5); shot("30-controls-with-the-app-closed"); shell("cmd statusbar collapse"); crashes("the end"); say("running:", shell("pidof " + PKG).strip()); buttons(); fresh(); offline(); alone(); typing(); moved()
+    ended("after an episode"); key(126, 10); say("  the play button then:", media()); shell("cmd statusbar expand-notifications"); nap(2.5); shot("30-controls-with-the-app-closed"); shell("cmd statusbar collapse"); crashes("the end"); say("running:", shell("pidof " + PKG).strip()); (buttons(), fresh(), offline(), alone(), typing(), moved()) if whole else None
 
 # ---- the same big shelf in both versions: how soon it opens, how smoothly it scrolls ----
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -464,17 +467,25 @@ def bench(keys):
             if not again: fill(); traced(label, cls if apk == NEW else {}, met if apk == NEW else {})
 
 # ---- opened over and over, just after the network has gone ----
+def stacks(pid): return [x for x in re.split(r"\n(?=\")", shell("debuggerd -j %s" % pid, t=60)) if x.startswith('"')]
 def doing(p, who):
-    """What a process that doesn't get on is doing, and what Android's own services are waiting for."""
-    def threads(pid): return re.split(r"\n(?=\")", shell("debuggerd -j %s" % pid, t=60)) if pid else []
-    ours = [x for x in threads(who.split()[0] if who else "") if x.startswith('"')]; say("  %d threads of %s" % (len(ours), p))
+    """What a process that doesn't get on is doing, whom it's waiting for, and what Android's own services are waiting for."""
+    pid = who.split()[0] if who else ""; ours = stacks(pid) if pid else []; say("  %d threads of %s" % (len(ours), p))
     text = "\n\n".join("\n".join(x.strip().split("\n")[:60 if x.startswith('"main"') else 26]) for x in ours if x.startswith('"main"') or re.search(r"at app\.|at [a-z]{1,3}\d?\.|Dispatcher|Thread-", x))
     open("t.txt", "w").write(text); r = subprocess.run([os.environ["ANDROID_HOME"] + "/cmdline-tools/latest/bin/retrace", "apk/mapping.txt", "t.txt"], capture_output=True, text=True).stdout if p == PKG and os.path.exists("apk/mapping.txt") else ""
     [say("   ", l[:190]) for l in (r if len(r) > len(text) // 2 else text).split("\n")[:330]]
-    theirs = threads(shell("pidof system_server").strip()); say("  Android's own services: %d threads, waiting for a lock or in the middle of something about the network or the start:" % len(theirs))
+    if pid and not ours: say("  natively:"); [say("   ", l[:170]) for l in shell("debuggerd -b %s" % pid, t=60).split("\n")[:70]]
+    calls = [l.strip() for l in shell("cat /dev/binderfs/binder_logs/transactions /sys/kernel/debug/binder/transactions 2>/dev/null").split("\n") if "outgoing transaction" in l]
+    say("  calls waiting for an answer:"); [say("    ", l[:150]) for l in calls[:40]]
+    for q, t in sorted({m for l in calls if pid and " from %s:" % pid in l for m in re.findall(r" to (\d+):(\d+)", l)}):
+        say("  what thread %s of %s is doing:" % (t, shell("cat /proc/%s/cmdline" % q).replace("\0", " ").strip() or q)); it = [x for x in stacks(q) if "sysTid=" + t in x] or [x for x in re.split(r"\n(?=\")", shell("debuggerd -b %s" % q, t=60)) if "sysTid=" + t in x]
+        [say("    ", l[:190]) for x in it for l in x.split("\n")[:44]]
+    theirs = stacks(shell("pidof system_server").strip()); say("  Android's own services: %d threads; waiting for a lock, or in the middle of something about the network or the start:" % len(theirs))
     [say("    " + "\n    ".join(l[:190] for l in x.strip().split("\n")[:34])) for x in theirs if re.search(r"waiting to lock|ConnectivityService|AppExit|startProcess|PackageManagerService\.clear|ActivityTaskManagerService\.startActivity", x)][:26]
     say("  processes:", " | ".join(l.strip() for l in shell("ps -A -o PID,STAT,WCHAN,NAME").split("\n") if re.search("afterhours|system_server|zygote|netd|installd|artd|android.phone", l))[:900])
-    [say("    ", l[:230]) for l in shell("logcat -d -v threadtime -b all -t 6000", t=60).split("\n") if re.search(r"afterhours|ActivityManager|ActivityTaskManager|ConnectivityService|Watchdog|Zygote|installd|artd|am_proc|am_anr|wm_|Slow |lowmemory" + (r"|^\S+ \S+ +%s " % who.split()[0] if who else ""), l)][-130:]
+    say("  busy:", " | ".join(l.strip() for l in shell("top -b -n 1 -m 12 -o PID,%CPU,NAME").split("\n")[-12:])[:700]); say("  load:", shell("uptime").strip())
+    say("  windows:", " | ".join(l.strip() for l in shell("dumpsys activity activities").split("\n") if re.search(r"afterhours|ResumedActivity|topDisplayFocused", l))[:900])
+    [say("    ", l[:230]) for l in shell("logcat -d -v threadtime -b all -t 6000", t=60).split("\n") if re.search(r"afterhours|ActivityManager|ActivityTaskManager|ConnectivityService|Watchdog|Zygote|installd|artd|am_proc|am_anr|wm_|Slow |lowmemory" + (r"|^\S+ \S+ +%s " % pid if pid else ""), l)][-130:]
 def timed(tag, act):
     """Opens something and says how long that took; if it takes long, what's going on meanwhile."""
     p = act.split("/")[0]; t = time.time(); o = None
@@ -483,9 +494,14 @@ def timed(tag, act):
         try: o = s.communicate(timeout=wait)[0]; break
         except subprocess.TimeoutExpired:
             who = shell("pidof " + p).strip(); say("STUCK   %s: %.0f s, process %r" % (tag, time.time() - t, who))
-            if wait in (8, 30): shot("s-%s-%d" % (tag.replace(" ", "-"), time.time() - t)); doing(p, who)
+            if wait != 15: shot("s-%s-%d" % (tag.replace(" ", "-"), time.time() - t), True); doing(p, who)
+            else: say("  another app meanwhile:", " ".join(shell("am start -W -n com.android.settings/.Settings", t=25).split())[:260])
     if o is None: s.kill()
-    say("START   %-24s %6.1f s  %s" % (tag, time.time() - t, " ".join(re.findall(r"(?:Status|LaunchState|TotalTime|WaitTime): \S+", o or "")) or repr(o))); return time.time() - t
+    say("START   %-24s %6.1f s  %s" % (tag, time.time() - t, " ".join(re.findall(r"(?:Status|LaunchState|TotalTime|WaitTime): \S+", o or "")) or repr(o))); return o or ""
+def again(rounds=5):
+    """The whole walk, and then the part in which the app once hung as it opened, over and over."""
+    global pictures; pictures = False; walk(False)
+    for i in range(1, rounds + 1): say("ROUND  ", i); buttons(); fresh(); offline(); alone(True)
 def starts(rounds=14):
     say(sh("root").strip()); nap(5); sh("wait-for-device"); install(NEW); crashes("before")
     main = lambda p: next((l.strip() for l in shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " + p).split("\n") if "/" in l), None)
@@ -503,5 +519,6 @@ def starts(rounds=14):
 
 ready(); API = int(shell("getprop ro.build.version.sdk"))
 if what == "starts": starts()
+elif what == "again": again()
 elif what == "speed": bench(re.findall(r'"key"\s*:\s*"([^"]+)"', open("shared/src/commonMain/kotlin/app/afterhours/core/CatalogData.kt").read()))
 else: walk()
