@@ -112,7 +112,8 @@ def ready():
         nap(2)
     shell("settings put system accelerometer_rotation 0; settings put system user_rotation 0; svc power stayon true; settings put secure immersive_mode_confirmations confirmed; settings put global hide_error_dialogs 1"); key(82); shell("wm dismiss-keyguard"); nap(6)
     for _ in range(40):              # until it has calmed down after starting
-        if float((shell("cat /proc/loadavg").split() or ["9"])[0]) < 3: break
+        m = re.search(r"load average: ([\d.]+)", shell("uptime"))       # /proc/loadavg is out of reach on Android 9
+        if m and float(m.group(1)) < 3: break
         nap(4)
     key(3, 3); unblock()
     say("Android", shell("getprop ro.build.version.release").strip(), "API", shell("getprop ro.build.version.sdk").strip(), "screen", screen())
@@ -164,10 +165,57 @@ def buttons():
 def fresh():
     """Pulls Listen Now down for something new, and opens an episode while it's still looking."""
     shell("am force-stop " + PKG); nap(1); start(4); w, h, dw, dh = screen(); big = dw >= 840; x = w * (0.62 if big else 0.5); u = w / dw
-    shell("input swipe %d %d %d %d 300" % (x, h * 0.7, x, h * 0.45)); nap(2); r = next((box(n) for n in nodes() if re.search(r"^\d+ min", n.get("text", "")) and box(n)[1] > h * 0.4 and (not big or box(n)[0] > w * 0.25)), None); say("  a row:", r)
-    shell("input swipe %d %d %d %d 300" % (x, h * 0.4, x, h * 0.8)); nap(2); shell("input swipe %d %d %d %d 500" % (x, h * 0.3, x, h * 0.8)); nap(0.7); shot("c1-looking"); shell("input swipe %d %d %d %d 300" % (x, h * 0.7, x, h * 0.45)); nap(0.7); shot("c2-scrolled-meanwhile")
+    shell("input swipe %d %d %d %d 500" % (x, h * 0.3, x, h * 0.8)); nap(0.7); shot("c1-looking"); shell("input swipe %d %d %d %d 300" % (x, h * 0.7, x, h * 0.45)); nap(0.7); shot("c2-scrolled-meanwhile")
+    r = next((box(n) for n in nodes() if re.search(r"^\d+ min$", n.get("text", "")) and h * 0.3 < box(n)[1] < h * 0.78 and (not big or box(n)[0] > w * 0.25)), None); say("  a row:", r)
     if r: shell("input tap %d %d" % (r[0] + 40 * u, r[1] - 24 * u)); nap(1.5); shot("c3-opened-meanwhile"); texts(12)
     crashes("looking for something new")
+def typing(n=10):
+    """Types a word into the search field the moment it has the keys, time and again, and into a field of Android's own to compare."""
+    field = lambda on: next((x for x in on if x.get("class", "").endswith("EditText")), None)
+    def rounds(whose, open_):
+        got = []
+        for _ in range(n):
+            open_(); f = field(nodes())
+            if f is None: got.append("(no field)"); (shot("d-no-field"), texts(12)) if len(got) == 1 else None; continue
+            press(box(f), 1.5); shell("input text lighthouse"); nap(1.5); f = field(nodes()); got.append(f.get("text", "") if f is not None else "(gone)")
+        say("TYPED   %-10s right %d times of %d: %s" % (whose, got.count("lighthouse"), n, got))
+    def ours():
+        go("Listen Now", 1); go("Search", 1.5); b = find("Clear")
+        if b: press(b, 0.6); go("Listen Now", 1); go("Search", 1.5)
+    def theirs():
+        shell("am force-stop com.google.android.contacts; am force-stop com.android.contacts; am start -W -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact"); nap(3)
+        if field(nodes()) is None: shell("am start -W -a android.settings.APP_SEARCH_SETTINGS"); nap(3)
+    shell("am force-stop " + PKG); nap(1); start(4); rounds("ours", ours); shot("d1-typed"); key(3, 2); rounds("Android's", theirs); shot("d2-typed-in-Android"); key(3, 2); crashes("typing")
+def kept():
+    """The shows on the shelf, as the app has written them down."""
+    try: return json.loads(shell("cat /data/data/%s/files/afterhours/shows.json 2>/dev/null" % PKG))
+    except ValueError: return []
+def counted(tag, s):
+    twice = lambda l: sorted({x for x in l if x and l.count(x) > 1})
+    say("SHELF   %s: %d shows, %s; the same feed twice: %s; the same name twice: %s; the same id twice: %s" % (tag, len(s), {k: sum(x.get("status", "ready") == k for x in s) for k in ("ready", "pending", "missing")}, twice([x.get("feedUrl", "") for x in s]), twice([x["title"].lower() for x in s]), twice([x["sid"] for x in s])))
+def moved():
+    """From 1.2.0 to this one, the way the release notes describe: the shows saved to a file, the old app removed, the new one installed, the file read."""
+    w, h, dw, dh = screen(); big = dw >= 840; name = "AfterhoursNex.opml"; shell("rm -f /sdcard/Download/AfterhoursNex*"); install(OLD); shell("pm grant %s android.permission.POST_NOTIFICATIONS 2>/dev/null" % PKG); start(8)
+    for _ in range(30):
+        nap(5); had = kept()
+        if sum(x.get("status", "ready") == "ready" for x in had) >= 25: break
+    counted("1.2.0", had); tap("Settings", then=2.5); b = None
+    for _ in range(30):
+        b = find("Export…")
+        if b and b[3] < h * 0.84: break
+        shell("input swipe %d %d %d %d 300" % (w * 0.6, h * 0.7, w * 0.6, h * 0.3)); nap(1)
+    if b: press(b, 5)
+    n = nodes(); b = next((box(x) for x in n if x.get("text", "").lower() == "save"), None); shot("e1-saving"); press(b, 3) if b else texts(30)
+    say("  saved:", " ".join(shell("ls -l /sdcard/Download/").split()), "with", shell("grep -o '<outline' /sdcard/Download/%s | wc -l" % name).strip(), "shows"); crashes("1.2.0")
+    install(NEW); start(5); go("Settings", 1.5); b = find("Library", where=lambda b: b[1] < h * 0.84 and (not big or b[0] > w * 0.25)); press(b, 1.5) if b else None; counted("1.3.0 before", kept())
+    if tap("Import…", then=5):
+        b = find(name, part=True)
+        if not b: (tap("Show roots", then=2) if find("Show roots") else None); tap("Downloads", last=True, then=3); b = find(name, part=True)
+        shot("e2-choosing"); press(b, 2.5) if b else texts(40); shot("e3-imported"); texts(30); counted("1.3.0 at once", kept())
+    for _ in range(24):
+        nap(5); now = kept()
+        if now and all(x.get("status", "ready") != "pending" for x in now): break
+    counted("1.3.0", now); here = {x.get("feedUrl") for x in now}; say("  didn't come along:", [x["title"] for x in had if x.get("feedUrl") and x["feedUrl"] not in here]); go("Library", 3); shot("e4-library"); crashes("moving over from 1.2.0")
 def walk():
     say(sh("root").strip()); nap(5); sh("wait-for-device"); install(NEW); sh("logcat", "-c"); w, h, dw, dh = screen(); big = dw >= 840
     def first(): shell("am start -W -n " + ACT); nap(1); shot("01-opening"); nap(4)
@@ -233,7 +281,7 @@ def walk():
     # from outside: a link, and the play button once the app is closed
     say(" ".join(shell("am start -a android.intent.action.VIEW -d 'feed://feeds.simplecast.com/54nAGcIl' " + PKG).split())); nap(12); shot("29-link"); texts(24); (shell("input swipe %d %d %d %d 600" % (x, h * 0.72, x, h * 0.28)), nap(2)) if not big else None; b = next((box(n) for n in nodes() if re.match(r"^\d+ min$", n.get("text", ""))), None)
     if b: press(b, 8); say("  an episode of the previewed show:", media()); key(127, 2)
-    ended("after an episode"); key(126, 10); say("  the play button then:", media()); shell("cmd statusbar expand-notifications"); nap(2.5); shot("30-controls-with-the-app-closed"); shell("cmd statusbar collapse"); crashes("the end"); say("running:", shell("pidof " + PKG).strip()); buttons(); fresh()
+    ended("after an episode"); key(126, 10); say("  the play button then:", media()); shell("cmd statusbar expand-notifications"); nap(2.5); shot("30-controls-with-the-app-closed"); shell("cmd statusbar collapse"); crashes("the end"); say("running:", shell("pidof " + PKG).strip()); buttons(); fresh(); typing(); moved()
 
 # ---- the same big shelf in both versions: how soon it opens, how smoothly it scrolls ----
 class Quiet(http.server.SimpleHTTPRequestHandler):
