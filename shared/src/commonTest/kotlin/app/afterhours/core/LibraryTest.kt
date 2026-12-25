@@ -8,6 +8,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.TestScope
@@ -22,13 +25,15 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** A disk in memory that counts what's written to it. */
+/** A disk in memory that remembers what was written to it. */
 private class MemoryDisk : Storage {
     val files = MutableStateFlow<Map<String, String>>(emptyMap())
-    val writes = MutableStateFlow(0)
+    private val log = MutableStateFlow<List<String>>(emptyList())
     var full = false
     override fun read(name: String) = files.value[name]
-    override fun write(name: String, text: String) { if (full) throw IllegalStateException("disk full"); files.update { it + (name to text) }; writes.update { it + 1 } }
+    override fun write(name: String, text: String) { if (full) throw IllegalStateException("disk full"); files.update { it + (name to text) }; log.update { it + name } }
+    /** How often a file has been written. */
+    fun writes(name: String) = log.value.count { it == name }
     override fun delete(name: String) { files.update { it - name } }
     override fun list(prefix: String) = files.value.keys.filter { it.startsWith(prefix) }
 }
@@ -64,7 +69,6 @@ class LibraryTest {
         write("removed.json", json.encodeToString(ListSerializer(kotlinx.serialization.serializer<String>()), Catalog.data.presets.map { it.key }))
         write("shows.json", json.encodeToString(ListSerializer(Show.serializer()), sids.map { Show(sid = it, title = it.uppercase(), feedUrl = "https://x.example/$it.xml") }))
         for (s in sids) write("eps-$s.json", json.encodeToString(ListSerializer(Episode.serializer()), episodes(s, episodes)))
-        writes.value = 0
     }
 
     // ---- storage that writes in the background ----
@@ -74,9 +78,9 @@ class LibraryTest {
         repeat(50) { st.write("settings.json", "v$it") }
         assertEquals("v49", st.read("settings.json"), "what was just written can be read back")
         assertEquals(listOf("settings.json"), st.list("sett"))
-        assertEquals(0, disk.writes.value, "nothing waits for the disk")
+        assertEquals(0, disk.writes("settings.json"), "nothing waits for the disk")
         advanceTimeBy(1000)
-        assertEquals(1, disk.writes.value, "fifty changes are one write")
+        assertEquals(1, disk.writes("settings.json"), "fifty changes are one write")
         assertEquals("v49", disk.read("settings.json"))
         st.delete("settings.json")
         assertNull(st.read("settings.json"))
@@ -119,6 +123,27 @@ class LibraryTest {
         assertEquals(12, lib.latest.first { it.isNotEmpty() }.size, "the four newest of each show")
     }
 
+    @Test fun showsTheFrontPageBeforeTheListsAreRead() = runTest {
+        val disk = shelf("a", "b", "c")
+        disk.write("progress.json", """{"a-1":{"t":500,"d":3600,"at":2},"b-2":{"t":80,"d":3600,"at":1}}""")
+        Library(disk, background).run { load(); upNext.first { it.size == 2 }; latest.first { it.size == 12 } }
+        disk.files.first { "a-1" in it["front.json"].orEmpty() && "c-3" in it["front.json"].orEmpty() }
+        // the next time, b has been removed on another day and a-1 heard to the end, and the lists take their time
+        disk.write("progress.json", """{"a-1":{"t":3600,"d":3600,"at":2,"done":true},"c-0":{"t":90,"d":3600,"at":3}}""")
+        disk.write("shows.json", json.encodeToString(ListSerializer(Show.serializer()), listOf("a", "c").map { Show(sid = it, title = it.uppercase()) }))
+        val gate = Semaphore(1, 1)
+        val slow = object : Storage by disk { override fun read(name: String): String? { if (name.startsWith("eps-")) runBlocking { gate.acquire(); gate.release() }; return disk.read(name) } }
+        val lib = Library(slow, background)
+        val reading = background.launch { lib.load() }
+        lib.ready.first { it }
+        assertFalse(lib.complete.value)
+        assertEquals(setOf("a", "c"), lib.latest.value.map { it.sid }.toSet(), "it’s there already, without the show that’s gone")
+        assertEquals(emptyList(), lib.upNext.value, "what has been heard isn’t offered again")
+        gate.release(); reading.join()
+        assertEquals(listOf("c-0"), lib.upNext.first { it.isNotEmpty() }.map { it.id }, "then it’s worked out afresh")
+        assertEquals(8, lib.latest.first { it.size == 8 }.size)
+    }
+
     @Test fun neverSavesAHalfReadShelf() = runTest {
         // Android can resume an episode, and save where it is, before the shelf has been read
         val disk = shelf("a", "b")
@@ -155,9 +180,8 @@ class LibraryTest {
         val disk = shelf("a")
         val lib = Library(disk, background)
         lib.load()
-        val before = disk.writes.value
         repeat(10) { lib.updateSettings { it.copy(glass = 0.5f) } }
-        assertEquals(before + 1, disk.writes.value)
+        assertEquals(1, disk.writes("settings.json"))
     }
 
     @Test fun readsTheListsWrittenByEarlierVersions() = runTest {
@@ -194,10 +218,9 @@ class LibraryTest {
         val disk = shelf("a")
         playing(disk) { lib, playback, player ->
             playback.play(lib.episode("a-0")!!)
-            val before = disk.writes.value
             for (s in 1L..600L) { time += 1000; player.at(s) }
             assertTrue(lib.progress.value["a-0"]!!.t >= 595, "the place in memory is at most a few seconds old")
-            assertTrue(disk.writes.value - before <= 21, "about one write each half minute, not ${disk.writes.value - before}")
+            assertTrue(disk.writes("progress.json") <= 21, "about one write each half minute, not ${disk.writes("progress.json")}")
             player.at(601)
             playback.toggle()
             assertEquals(601L, lib.progress.value["a-0"]?.t)

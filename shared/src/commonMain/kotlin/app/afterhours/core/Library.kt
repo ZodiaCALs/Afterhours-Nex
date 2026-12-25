@@ -17,13 +17,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
@@ -33,6 +33,10 @@ import kotlinx.serialization.json.Json
 /** How a feed looked when it was last read, so one that hasn't changed isn't downloaded or read again. */
 @Serializable
 internal data class FeedMark(val url: String = "", val etag: String = "", val modified: String = "", val hash: Int = 0, val at: Long = 0)
+
+/** What Listen Now had on it: the episodes to carry on with, and the newest ones. */
+@Serializable
+internal data class FrontPage(val next: List<Episode> = emptyList(), val latest: List<Episode> = emptyList())
 
 data class SetupState(val total: Int = 0, val done: Int = 0, val running: Boolean = false, val note: String = "")
 
@@ -69,12 +73,14 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
     private val _complete = MutableStateFlow(false)
     val complete: StateFlow<Boolean> = _complete.asStateFlow()
 
+    /** The front page as it was last. It stands in until every list has been read, so Listen Now is all there from the first moment. */
+    private val front = MutableStateFlow<FrontPage?>(null)
     /** Episodes started but not finished, most recent first. Worked out in the background, whenever progress or the shelf changes. */
-    val upNext: StateFlow<List<Episode>> = combine(_progress, _episodes) { _, _ -> findUpNext() }.distinctUntilChanged().flowOn(Dispatchers.Default)
-        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+    val upNext: StateFlow<List<Episode>> = combine(_progress, _episodes, front) { _, _, was -> was?.let { underway(it.next) } ?: findUpNext() }
+        .distinctUntilChanged().flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.Eagerly, emptyList())
     /** The newest episodes across the shelf. */
-    val latest: StateFlow<List<Episode>> = _episodes.map { findLatest() }.distinctUntilChanged().flowOn(Dispatchers.Default)
-        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+    val latest: StateFlow<List<Episode>> = combine(_episodes, front) { _, was -> was?.latest ?: findLatest() }
+        .distinctUntilChanged().flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     private var settingsRead = false
     /** Reads only the settings: quick, and the first frame needs them for its colours and language. */
@@ -102,14 +108,36 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         }
         _shows.update { now -> shows + now.filter { n -> shows.none { it.sid == n.sid } } }
         if (saved == null) saveShows()
+        val was = read("front.json") { json.decodeFromString(FrontPage.serializer(), it) }
+        if (was != null && was.latest.isNotEmpty()) bringBack(was)
         _ready.value = true
         early.getAndUpdate { null }.orEmpty().forEach { (name, text) -> storage.write(name, text) }
         for (part in shows.chunked(12)) {
             val lists = coroutineScope { part.map { s -> async { s.sid to readEpisodes(s.sid) } }.awaitAll() }
             _episodes.update { now -> lists.toMap() + now }      // a list that was refreshed meanwhile is newer: it stays
         }
+        front.value = null
         _complete.value = true
+        scope.launch { keepFront(was) }
     }
+
+    /** Puts the front page back as it was, without the shows that have gone since, and waits until it's there to be seen. */
+    private suspend fun bringBack(was: FrontPage) {
+        val here = _shows.value.mapTo(HashSet()) { it.sid }
+        val page = FrontPage(was.next.filter { it.sid in here }, was.latest.filter { it.sid in here })
+        front.value = page
+        withTimeoutOrNull(300) { latest.first { it == page.latest }; upNext.first { it == underway(page.next) } }
+    }
+
+    /** Writes the front page down whenever it changes, for the next time the app opens. */
+    private suspend fun keepFront(was: FrontPage?) {
+        var kept = was
+        combine(upNext, latest, ::FrontPage).collect { page ->
+            if (page != kept) { kept = page; storage.write("front.json") { json.encodeToString(FrontPage.serializer(), page) } }
+        }
+    }
+
+    private fun underway(list: List<Episode>): List<Episode> = _progress.value.let { heard -> list.filter { heard[it.id]?.done == false } }
 
     private fun readEpisodes(sid: String): List<Episode> =
         read("eps-$sid.json") { newestFirst(json.decodeFromString(episodeList, it).distinctBy { e -> e.id }) } ?: emptyList()
@@ -159,7 +187,7 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         return started.asSequence().mapNotNull { episode(it.key) }.take(12).toList()
     }
 
-    private fun findLatest(limit: Int = 40): List<Episode> = _episodes.value.values.flatMap { it.take(4) }.sortedByDescending { it.date }.take(limit)
+    private fun findLatest(limit: Int = 24): List<Episode> = _episodes.value.values.flatMap { it.take(4) }.sortedByDescending { it.date }.take(limit)
 
     // ---- first launch: find the 30 poster shows ----
     fun startSetup() {
@@ -461,6 +489,7 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         names.forEach { storage.delete(it) }
         marks.value = emptyMap()                         // so the next refresh downloads each feed again
         storage.delete("feeds.json")
+        storage.delete("front.json")
         return names.size
     }
 

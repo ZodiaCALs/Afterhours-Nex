@@ -38,12 +38,14 @@ class MainActivity : ComponentActivity() {
     private var app: AppState? = null                            // this window's pages…
     private val pages = CompletableDeferred<AppState>()          // …for what has to wait until they're there
     private val extra get() = intent?.action == WINDOW           // opened next to the first
+    private var filled = false                                   // the shelf is on the page
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         platform.window = this
-        setContent { App(platform, afterhours.core, onReady = { app = it; pages.complete(it) }) }
+        val core = afterhours.core                               // all there before the first page is put together, even if it's still being made
+        setContent { App(platform, core, onReady = { app = it; pages.complete(it) }, onShelf = { filled = true }) }
         waitForShelf()
         if (savedInstanceState == null) take(intent)
         window.decorView.setOnDragListener { _, e -> dragged(e) }
@@ -56,7 +58,7 @@ class MainActivity : ComponentActivity() {
         val since = SystemClock.uptimeMillis()
         view.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
-                if (!afterhours.core.library.ready.value && SystemClock.uptimeMillis() - since < 1_000) return false
+                if (!filled && SystemClock.uptimeMillis() - since < 1_000) return false
                 view.viewTreeObserver.removeOnPreDrawListener(this)
                 return true
             }

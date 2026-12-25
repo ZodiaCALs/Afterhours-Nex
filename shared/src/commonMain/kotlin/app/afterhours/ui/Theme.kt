@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import app.afterhours.resources.Res
 
 /** The colours of the Afterhours web app, light and dark. */
 @Immutable
@@ -102,6 +103,10 @@ data class TypeSet(
             tab = style(10.5f, 13f, FontWeight.SemiBold, 0.005f, family), headline = style(17f, 22f, FontWeight.SemiBold, -0.013f, family))
     }
 }
+
+/** Where the typeface for tablets and phones is, weight by weight, for a platform that reads it before the first page needs it. */
+fun typefaceFiles(): Map<FontWeight, String> = mapOf(FontWeight.Normal to "regular", FontWeight.Medium to "medium", FontWeight.SemiBold to "semibold", FontWeight.Bold to "bold")
+    .mapValues { Res.getUri("font/inter_${it.value}.ttf") }
 
 /** The text styles in use. */
 object Type {

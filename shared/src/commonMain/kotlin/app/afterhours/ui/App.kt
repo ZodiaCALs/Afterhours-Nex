@@ -166,14 +166,17 @@ val TABS = listOf(
 /**
  * The whole app, laid out like the Afterhours web app: a sidebar and a floating player bar on wide windows, a tab bar and a mini
  * player on narrow ones; tablets and phones get [TouchShell] instead. [core] is what every window shares, and [backHandler] lets
- * the platform hook up its back button. [onReady] hands the window's state to the platform, for its keyboard and its links.
+ * the platform hook up its back button. [onReady] hands the window's state to the platform, for its keyboard and its links, and
+ * [onShelf] says when the shelf is on the page, for a platform that would rather not show an empty one first.
  */
 @Composable
-fun App(platform: Platform, core: AppCore = remember { AppCore(platform) }, onReady: (AppState) -> Unit = {},
+fun App(platform: Platform, core: AppCore = remember { AppCore(platform) }, onReady: (AppState) -> Unit = {}, onShelf: () -> Unit = {},
         backHandler: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> }) {
     val scope = rememberCoroutineScope()
     val app = rememberSaveable(core, saver = Saver<AppState, String>(save = { it.places() }, restore = { AppState(core, scope, it) })) { AppState(core, scope) }
     LaunchedEffect(app) { core.wake(); onReady(app) }
+    val read by app.library.ready.collectAsState()
+    SideEffect { if (read) onShelf() }
     val settings by app.library.settings.collectAsState()
     var intro by rememberSaveable { mutableStateOf(app.library.settings.value.intro) }
     val lang = I18n.pick(settings.language, platform.locale())

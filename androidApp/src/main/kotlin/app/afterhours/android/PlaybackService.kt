@@ -11,6 +11,7 @@ import androidx.annotation.OptIn
 import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
@@ -85,10 +86,20 @@ class PlaybackService : MediaSessionService() {
             .setSeekForwardIncrementMs(30_000)
             .build()
         player.setPlaybackSpeed(core.library.settings.value.speed)
+        val skips = listOf(
+            CommandButton.Builder(CommandButton.ICON_SKIP_BACK_15).setPlayerCommand(Player.COMMAND_SEEK_BACK).setDisplayName(tr("Back 15 seconds")).build(),
+            CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30).setPlayerCommand(Player.COMMAND_SEEK_FORWARD).setDisplayName(tr("Forward 30 seconds")).build(),
+        )
         player.addListener(object : Player.Listener {
             /** A station that was paused for too long has gone on without it, so it's joined again where it is now. */
             override fun onPlayerError(error: PlaybackException) {
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { player.seekToDefaultPosition(); player.prepare() }
+            }
+
+            /** Android's media controls show the skip buttons only while they'd do something. */
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (!events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_AVAILABLE_COMMANDS_CHANGED)) return
+                session?.run { val now = if (player.skippable) skips else emptyList(); if (mediaButtonPreferences != now) setMediaButtonPreferences(now) }
             }
         })
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).setChannelName(R.string.playing).build().apply { setSmallIcon(R.drawable.ic_playing) })
@@ -96,10 +107,7 @@ class PlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, player)
             .setCallback(Rules())
             .setSessionActivity(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-            .setMediaButtonPreferences(listOf(
-                CommandButton.Builder(CommandButton.ICON_SKIP_BACK_15).setPlayerCommand(Player.COMMAND_SEEK_BACK).setDisplayName(tr("Back 15 seconds")).build(),
-                CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30).setPlayerCommand(Player.COMMAND_SEEK_FORWARD).setDisplayName(tr("Forward 30 seconds")).build(),
-            ))
+            .setMediaButtonPreferences(skips)
             .setBitmapLoader(CacheBitmapLoader(ShelfCovers(this, core.work)))
             .build()
         afterhours.platform.player.connect()
@@ -128,7 +136,7 @@ class PlaybackService : MediaSessionService() {
         override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent): Boolean {
             val key = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) ?: return false
             val skip = when (key.keyCode) { KeyEvent.KEYCODE_MEDIA_NEXT -> session.player::seekForward; KeyEvent.KEYCODE_MEDIA_PREVIOUS -> session.player::seekBack; else -> return false }
-            if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) skip()
+            if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0 && session.player.skippable) skip()
             return true
         }
 
@@ -145,6 +153,9 @@ class PlaybackService : MediaSessionService() {
         }
     }
 }
+
+/** Whether what's on can be skipped through. An episode can, even before it has loaded; most live stations can't. */
+private val Player.skippable get() = currentMediaItem?.mediaMetadata?.mediaType != MediaMetadata.MEDIA_TYPE_RADIO_STATION || isCommandAvailable(Player.COMMAND_SEEK_BACK)
 
 /** Starts [PlaybackService] when Play is pressed on headphones or in Android's media controls, if there's something to carry on with. */
 @OptIn(UnstableApi::class)

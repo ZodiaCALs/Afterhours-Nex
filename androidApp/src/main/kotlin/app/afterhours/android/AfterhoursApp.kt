@@ -4,13 +4,19 @@ import android.app.Application
 import android.app.UiModeManager
 import android.content.Context
 import android.os.Build
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.createFontFamilyResolver
 import app.afterhours.ui.AppCore
 import app.afterhours.ui.AppState
+import app.afterhours.ui.typefaceFiles
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlin.concurrent.thread
 
 /** The app behind its windows and its playback service: they all share one shelf and one player. */
 class AfterhoursApp : Application() {
@@ -19,6 +25,15 @@ class AfterhoursApp : Application() {
     val core by lazy { AppCore(platform).also { settleIn(it) } }
     /** What other apps have sent, until one of the windows shows it. */
     val arrivals = Channel<(AppState) -> Unit>(Channel.UNLIMITED)
+
+    /** The shelf is wanted whatever the app was started for, so it's read while Android is still putting the window together. */
+    override fun onCreate() { super.onCreate(); thread { core }; thread { readTypeface() } }
+
+    /** Reads the typeface ahead, too. Otherwise that's done weight by weight, in the middle of drawing the first page. */
+    private fun readTypeface() {
+        val fonts = typefaceFiles().map { (weight, file) -> Font(file.substringAfter("android_asset/"), assets, weight) }
+        try { runBlocking { createFontFamilyResolver(this@AfterhoursApp).preload(FontFamily(fonts)) } } catch (e: IllegalStateException) { /* the page reads it, then */ }
+    }
 
     private var shown = 0                            // how many windows can be seen
 

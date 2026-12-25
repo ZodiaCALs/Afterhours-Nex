@@ -45,8 +45,7 @@ fun HomeScreen(app: AppState) {
     val setup by app.library.setup.collectAsState()
     val complete by app.library.complete.collectAsState()
     val upNext by app.library.upNext.collectAsState()
-    val all by app.library.latest.collectAsState()
-    val latest = remember(all) { all.take(24) }
+    val latest by app.library.latest.collectAsState()
     val picks = remember(shows) { Catalog.data.extras.filter { p -> shows.none { it.preset == p.key || it.title.equals(p.title, ignoreCase = true) } }.take(14) }
     val hour = (((Clock.now() + Clock.utcOffsetMinutes() * 60_000L) / 3_600_000L) % 24).toInt()
     val greeting = when { hour < 5 -> tr("Up late"); hour < 12 -> tr("Good morning"); hour < 18 -> tr("Good afternoon"); else -> tr("Good evening") }
