@@ -50,10 +50,14 @@ jobs:
       matrix:
         include:
           - { what: tablet, api: 36, device: pixel_tablet }
+          - { what: tablet, api: 35, device: pixel_tablet }
+          - { what: tablet, api: 34, device: pixel_tablet }
           - { what: tablet, api: 33, device: pixel_c }
+          - { what: tablet, api: 32, device: pixel_c }
           - { what: tablet, api: 30, device: pixel_c }
+          - { what: tablet, api: 29, device: pixel_c }
+          - { what: tablet, api: 28, device: pixel_c }
           - { what: phone, api: 26, device: pixel_2 }
-          - { what: speed, api: 36, device: pixel_tablet }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

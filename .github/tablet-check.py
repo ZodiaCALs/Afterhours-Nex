@@ -131,6 +131,43 @@ def start(then=4): o = shell("am start -W -n " + ACT); nap(then); return " ".joi
 def ended(tag):
     """Ends the app as Android does when it needs the memory: while nothing of it is on screen, and without a word to it."""
     key(127, 2); key(3, 4); was = shell("pidof " + PKG).strip(); shell("kill -9 " + was) if was else None; nap(1.5); say("  ended", tag + ":", repr(was), "is now", repr(shell("pidof " + PKG).strip()))
+def shade(name):
+    """What Android itself shows of what's playing, and on Android 11, where it can be missing, what it knows of it."""
+    shell("cmd statusbar expand-notifications"); nap(3); shot(name)
+    if API == 30:
+        shell("cmd statusbar expand-settings"); nap(3); shot(name + "-opened")
+        o = shell("dumpsys notification --noredact"); i = o.find("NotificationRecord("); recs = [r for r in re.split(r"(?=NotificationRecord\()", o[i:]) if "pkg=" + PKG in r[:300]]
+        say("  notifications:", len(recs)); [say("   ", l.strip()[:200]) for r in recs[:2] for l in r.split("\n") if re.search(r"NotificationRecord\(|flags=|mediaSession|android.title|template|postTime|mUpdateTime|when=", l)][:24]
+        say("  service:", " ".join(l.strip() for l in shell("dumpsys activity services " + PKG).split("\n") if re.search(r"isForeground|startRequested|startForegroundCount|fgRequired|restart|lastStartId", l))[:600])
+        for what in ("MediaDataManager", "MediaCarouselController", "MediaHierarchyManager", "MediaTimeoutListener"): say("  %s:" % what, " ".join(shell("dumpsys activity service com.android.systemui/.SystemUIService " + what).split())[:1500])
+    shell("cmd statusbar collapse"); nap(1)
+def pid(): return shell("pidof " + PKG).strip()
+def buttons():
+    """Every button that headphones have, while the app is closed or has nothing loaded."""
+    def pressed(tag, keys, each=7):
+        was = pid(); [key(k, each) for k in keys]; say("BUTTONS %s: process %r, then %r;" % (tag, was, pid()), media()[:140]); crashes("buttons, " + tag)
+    shell("am force-stop " + PKG); nap(1); start(4); pressed("open, nothing loaded: pause, next, stop", (127, 87, 86)); shot("b1-still-open")
+    shell("am force-stop " + PKG); key(3, 2); pressed("closed: pause", (127,)); shell("am force-stop " + PKG); nap(1); pressed("closed: previous", (88,))
+    shell("am force-stop " + PKG); nap(1); pressed("closed: play", (126,), 10); shade("b2-play-from-nothing"); key(127, 2)
+    # swiped away from the recent apps while paused, and then while it plays
+    def swiped():
+        root = found = None
+        for l in shell("am stack list").split("\n"):
+            m = re.match(r"\s*(?:Stack|RootTask) id=(\d+)", l); root = m.group(1) if m else root
+            if "taskId=" in l and PKG + "/" in l: found = root; break
+        key(3, 1.5); say("  swiped away:", found, shell("am stack remove %s" % found).strip()[:200] if found else ""); nap(4)
+    start(3); swiped(); say("  after it was swiped away, paused:", repr(pid()), media()[:120]); pressed("swiped away while paused: play", (126,), 10); shade("b3-play-after-swiping-away")
+    start(3); swiped(); say("  after it was swiped away, playing:", repr(pid()), media()[:120]); crashes("swiped away while playing"); key(127, 2)
+    # ended by Android while it plays, and while paused
+    key(126, 5); key(3, 3); shell("kill -9 " + pid()); nap(6); say("  ended while playing:", repr(pid()), media()[:120]); pressed("ended while playing: play", (126,), 10); shade("b4-play-after-the-end")
+    key(127, 3); key(3, 1); shell("kill -9 " + pid()); nap(6); pressed("ended while paused, a while later: play", (126,), 10); shade("b5-play-after-the-end-paused"); key(127, 2)
+def fresh():
+    """Pulls Listen Now down for something new, and opens an episode while it's still looking."""
+    shell("am force-stop " + PKG); nap(1); start(4); w, h, dw, dh = screen(); big = dw >= 840; x = w * (0.62 if big else 0.5); u = w / dw
+    shell("input swipe %d %d %d %d 300" % (x, h * 0.7, x, h * 0.45)); nap(2); r = next((box(n) for n in nodes() if re.search(r"^\d+ min", n.get("text", "")) and box(n)[1] > h * 0.4 and (not big or box(n)[0] > w * 0.25)), None); say("  a row:", r)
+    shell("input swipe %d %d %d %d 300" % (x, h * 0.4, x, h * 0.8)); nap(2); shell("input swipe %d %d %d %d 500" % (x, h * 0.3, x, h * 0.8)); nap(0.7); shot("c1-looking"); shell("input swipe %d %d %d %d 300" % (x, h * 0.7, x, h * 0.45)); nap(0.7); shot("c2-scrolled-meanwhile")
+    if r: shell("input tap %d %d" % (r[0] + 40 * u, r[1] - 24 * u)); nap(1.5); shot("c3-opened-meanwhile"); texts(12)
+    crashes("looking for something new")
 def walk():
     say(sh("root").strip()); nap(5); sh("wait-for-device"); install(NEW); sh("logcat", "-c"); w, h, dw, dh = screen(); big = dw >= 840
     def first(): shell("am start -W -n " + ACT); nap(1); shot("01-opening"); nap(4)
@@ -156,8 +193,8 @@ def walk():
     shell("cmd statusbar expand-notifications"); nap(2.5); shot("10-media-controls"); shell("cmd statusbar collapse"); nap(1)
     key(127, 2); say("  paused:", media()); key(4, 1.5); shot("11-back-on-the-show")
     x = w * (0.66 if big else 0.5)
-    if not big: shell("input swipe %d %d %d %d 500" % (x, h * 0.62, x, h * 0.3)); nap(2)
-    r = next((b for b in (box(n) for n in nodes() if re.search(r"^(\d+ min|Playing|Paused)", n.get("text", ""))) if b[1] > h * 0.24 and b[3] < player - 20 * u and b[0] > w * (0.25 if big else 0)), None); y = (r[1] - 26 * u) if r else h * 0.5; say("  the row:", r, "touched at", int(x), int(y))
+    if not big: shell("input swipe %d %d %d %d 600" % (x, h * 0.72, x, h * 0.28)); nap(2)
+    r = next((b for b in (box(n) for n in nodes() if re.search(r"^(\d+ min|Playing|Paused)", n.get("text", ""))) if b[1] > h * 0.24 and b[3] < player - 4 * u and b[0] > w * (0.25 if big else 0)), None); y = (r[1] - 26 * u) if r else h * 0.5; say("  the row:", r, "touched at", int(x), int(y))
     shell("input swipe %d %d %d %d 900" % (x, y, x, y)); nap(1.6); shot("12-held"); texts(40); key(4, 1.2)
     shell("input swipe %d %d %d %d 300" % (x, y, x + 110 * u, y)); nap(1.2); shot("13-swiped"); shell("input tap %d %d" % (x + 60 * u, y)); nap(1.2); shot("13-tapped-shut")
     shell("input swipe %d %d %d %d 300" % (x, y, x + 110 * u, y)); nap(1.2)
@@ -194,9 +231,9 @@ def walk():
     shell("am force-stop " + PKG); nap(1); say(start(3)); shot("27-reopened"); texts(30)
     if big: size(1080, 2340, 420); shell("am force-stop " + PKG); start(5); shot("28-phone-home"); go("Library"); shot("28-phone-library"); shell("wm size reset; wm density reset"); nap(4)
     # from outside: a link, and the play button once the app is closed
-    say(" ".join(shell("am start -a android.intent.action.VIEW -d 'feed://feeds.simplecast.com/54nAGcIl' " + PKG).split())); nap(12); shot("29-link"); texts(24); b = next((box(n) for n in nodes() if re.match(r"^\d+ min$", n.get("text", ""))), None)
+    say(" ".join(shell("am start -a android.intent.action.VIEW -d 'feed://feeds.simplecast.com/54nAGcIl' " + PKG).split())); nap(12); shot("29-link"); texts(24); (shell("input swipe %d %d %d %d 600" % (x, h * 0.72, x, h * 0.28)), nap(2)) if not big else None; b = next((box(n) for n in nodes() if re.match(r"^\d+ min$", n.get("text", ""))), None)
     if b: press(b, 8); say("  an episode of the previewed show:", media()); key(127, 2)
-    ended("after an episode"); key(126, 10); say("  the play button then:", media()); shell("cmd statusbar expand-notifications"); nap(2.5); shot("30-controls-with-the-app-closed"); shell("cmd statusbar collapse"); crashes("the end"); say("running:", shell("pidof " + PKG).strip())
+    ended("after an episode"); key(126, 10); say("  the play button then:", media()); shell("cmd statusbar expand-notifications"); nap(2.5); shot("30-controls-with-the-app-closed"); shell("cmd statusbar collapse"); crashes("the end"); say("running:", shell("pidof " + PKG).strip()); buttons(); fresh()
 
 # ---- the same big shelf in both versions: how soon it opens, how smoothly it scrolls ----
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -342,6 +379,6 @@ def bench(keys):
             opens(label + again, 9); seen(label + again, 5); scrolls(label + again); crashes(label)
             if not again: fill(); traced(label, cls if apk == NEW else {}, met if apk == NEW else {})
 
-ready()
+ready(); API = int(shell("getprop ro.build.version.sdk"))
 if what == "speed": bench(re.findall(r'"key"\s*:\s*"([^"]+)"', open("shared/src/commonMain/kotlin/app/afterhours/core/CatalogData.kt").read()))
 else: walk()
