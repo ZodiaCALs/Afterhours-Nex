@@ -49,15 +49,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: tablet, api: 36, device: pixel_tablet }
-          - { what: tablet, api: 35, device: pixel_tablet }
-          - { what: tablet, api: 34, device: pixel_tablet }
-          - { what: tablet, api: 33, device: pixel_c }
-          - { what: tablet, api: 32, device: pixel_c }
-          - { what: tablet, api: 30, device: pixel_c }
-          - { what: tablet, api: 29, device: pixel_c }
-          - { what: tablet, api: 28, device: pixel_c }
-          - { what: phone, api: 26, device: pixel_2 }
+          - { what: starts, api: 34, device: pixel_tablet, n: 1 }
+          - { what: starts, api: 34, device: pixel_tablet, n: 2 }
+          - { what: starts, api: 34, device: pixel_tablet, n: 3 }
+          - { what: starts, api: 34, device: pixel_tablet, n: 4 }
+          - { what: starts, api: 33, device: pixel_c, n: 5 }
+          - { what: starts, api: 35, device: pixel_tablet, n: 6 }
+          - { what: starts, api: 36, device: pixel_tablet, n: 7 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

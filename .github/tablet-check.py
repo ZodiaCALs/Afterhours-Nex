@@ -463,6 +463,45 @@ def bench(keys):
             opens(label + again, 9); seen(label + again, 5); scrolls(label + again); crashes(label)
             if not again: fill(); traced(label, cls if apk == NEW else {}, met if apk == NEW else {})
 
+# ---- opened over and over, just after the network has gone ----
+def doing(p, who):
+    """What a process that doesn't get on is doing, and what Android's own services are waiting for."""
+    def threads(pid): return re.split(r"\n(?=\")", shell("debuggerd -j %s" % pid, t=60)) if pid else []
+    ours = [x for x in threads(who.split()[0] if who else "") if x.startswith('"')]; say("  %d threads of %s" % (len(ours), p))
+    text = "\n\n".join("\n".join(x.strip().split("\n")[:60 if x.startswith('"main"') else 26]) for x in ours if x.startswith('"main"') or re.search(r"at app\.|at [a-z]{1,3}\d?\.|Dispatcher|Thread-", x))
+    open("t.txt", "w").write(text); r = subprocess.run([os.environ["ANDROID_HOME"] + "/cmdline-tools/latest/bin/retrace", "apk/mapping.txt", "t.txt"], capture_output=True, text=True).stdout if p == PKG and os.path.exists("apk/mapping.txt") else ""
+    [say("   ", l[:190]) for l in (r if len(r) > len(text) // 2 else text).split("\n")[:330]]
+    theirs = threads(shell("pidof system_server").strip()); say("  Android's own services: %d threads, waiting for a lock or in the middle of something about the network or the start:" % len(theirs))
+    [say("    " + "\n    ".join(l[:190] for l in x.strip().split("\n")[:34])) for x in theirs if re.search(r"waiting to lock|ConnectivityService|AppExit|startProcess|PackageManagerService\.clear|ActivityTaskManagerService\.startActivity", x)][:26]
+    say("  processes:", " | ".join(l.strip() for l in shell("ps -A -o PID,STAT,WCHAN,NAME").split("\n") if re.search("afterhours|system_server|zygote|netd|installd|artd|android.phone", l))[:900])
+    [say("    ", l[:230]) for l in shell("logcat -d -v threadtime -b all -t 6000", t=60).split("\n") if re.search(r"afterhours|ActivityManager|ActivityTaskManager|ConnectivityService|Watchdog|Zygote|installd|artd|am_proc|am_anr|wm_|Slow |lowmemory" + (r"|^\S+ \S+ +%s " % who.split()[0] if who else ""), l)][-130:]
+def timed(tag, act):
+    """Opens something and says how long that took; if it takes long, what's going on meanwhile."""
+    p = act.split("/")[0]; t = time.time(); o = None
+    s = subprocess.Popen(["adb", "shell", "am start -W -n " + act], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    for wait in (8, 15, 30, 60, 90):
+        try: o = s.communicate(timeout=wait)[0]; break
+        except subprocess.TimeoutExpired:
+            who = shell("pidof " + p).strip(); say("STUCK   %s: %.0f s, process %r" % (tag, time.time() - t, who))
+            if wait in (8, 30): shot("s-%s-%d" % (tag.replace(" ", "-"), time.time() - t)); doing(p, who)
+    if o is None: s.kill()
+    say("START   %-24s %6.1f s  %s" % (tag, time.time() - t, " ".join(re.findall(r"(?:Status|LaunchState|TotalTime|WaitTime): \S+", o or "")) or repr(o))); return time.time() - t
+def starts(rounds=14):
+    say(sh("root").strip()); nap(5); sh("wait-for-device"); install(NEW); crashes("before")
+    main = lambda p: next((l.strip() for l in shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " + p).split("\n") if "/" in l), None)
+    other = main("com.google.android.deskclock") or main("com.android.deskclock") or "com.android.settings/.Settings"; say("  to compare with:", other)
+    shut = lambda p: shell("am force-stop " + p)
+    def wiped(): shut(PKG); a = time.time(); shell("pm clear " + PKG); b = time.time(); shell("pm grant %s android.permission.POST_NOTIFICATIONS 2>/dev/null" % PKG); say("  cleared in %.1f s" % (b - a))
+    for i in range(1, rounds + 1):
+        w, h, dw, dh = screen(); online(True); nap(3); wiped(); timed("%d online" % i, ACT); nap(13)
+        r = next((box(n) for n in nodes() if re.search(r"^(\d+ h )?\d+ min( left)?$", n.get("text", "")) and h * 0.2 < box(n)[1] < h * 0.8 and (dw < 840 or box(n)[0] > w * 0.25)), None)
+        press(r, 8) if r else None; say("  playing:", media()[:80]); key(127, 1); online(False)
+        if i % 3 == 0: shut(other.split("/")[0]); timed("%d the other, offline" % i, other)
+        wiped(); timed("%d ours, offline" % i, ACT); nap(3); say("  shows written down: %d" % len(kept()))
+        if i % 3 == 1: shut(other.split("/")[0]); timed("%d the other, offline" % i, other)
+        shut(PKG); timed("%d ours again" % i, ACT); crashes("round %d" % i)
+
 ready(); API = int(shell("getprop ro.build.version.sdk"))
-if what == "speed": bench(re.findall(r'"key"\s*:\s*"([^"]+)"', open("shared/src/commonMain/kotlin/app/afterhours/core/CatalogData.kt").read()))
+if what == "starts": starts()
+elif what == "speed": bench(re.findall(r'"key"\s*:\s*"([^"]+)"', open("shared/src/commonMain/kotlin/app/afterhours/core/CatalogData.kt").read()))
 else: walk()
