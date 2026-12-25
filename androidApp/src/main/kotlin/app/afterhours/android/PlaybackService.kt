@@ -11,6 +11,7 @@ import androidx.annotation.OptIn
 import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
@@ -37,11 +38,10 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import app.afterhours.core.AppInfo
 import app.afterhours.core.Video
+import app.afterhours.core.art
 import app.afterhours.core.tr
 import coil3.SingletonImageLoader
-import coil3.request.ErrorResult
 import coil3.request.ImageRequest
-import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
 import com.google.common.util.concurrent.ListenableFuture
@@ -85,6 +85,12 @@ class PlaybackService : MediaSessionService() {
             .setSeekForwardIncrementMs(30_000)
             .build()
         player.setPlaybackSpeed(core.library.settings.value.speed)
+        player.addListener(object : Player.Listener {
+            /** A station that was paused for too long has gone on without it, so it's joined again where it is now. */
+            override fun onPlayerError(error: PlaybackException) {
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { player.seekToDefaultPosition(); player.prepare() }
+            }
+        })
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).setChannelName(R.string.playing).build().apply { setSmallIcon(R.drawable.ic_playing) })
         val open = Intent(this, MainActivity::class.java).setAction(MainActivity.PLAYING).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         session = MediaSession.Builder(this, player)
@@ -126,7 +132,7 @@ class PlaybackService : MediaSessionService() {
             return true
         }
 
-        /** Play was pressed on headphones or in Android's media controls with the app closed: the last episode carries on. */
+        /** Play was pressed on headphones or in Android's media controls with the app closed: the last episode or station carries on. */
         override fun onPlaybackResumption(session: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val core = afterhours.core
             return core.work.later {
@@ -134,13 +140,13 @@ class PlaybackService : MediaSessionService() {
                 val ep = core.library.lineup().now?.takeUnless { Video.handles(it.url) } ?: throw UnsupportedOperationException("Nothing to carry on with.")
                 val item = core.playback.itemFor(ep)
                 if (isForPlayback) afterhours.platform.player.adopt(item)
-                MediaSession.MediaItemsWithStartPosition(listOf(item.asMediaItem()), 0, core.playback.placeOf(ep))
+                MediaSession.MediaItemsWithStartPosition(listOf(item.asMediaItem()), 0, core.playback.placeOf(ep).takeIf { it > 0 } ?: C.TIME_UNSET)
             }
         }
     }
 }
 
-/** Starts [PlaybackService] when Play is pressed on headphones or in Android's media controls, if there's an episode to carry on with. */
+/** Starts [PlaybackService] when Play is pressed on headphones or in Android's media controls, if there's something to carry on with. */
 @OptIn(UnstableApi::class)
 class PlayButtonReceiver : MediaButtonReceiver() {
     override fun shouldStartForegroundService(context: Context, intent: Intent): Boolean =
@@ -183,7 +189,7 @@ private object Patience : DefaultLoadErrorHandlingPolicy(6) {
     }
 }
 
-/** Covers for the lock screen and the media controls, from those the app has already downloaded. */
+/** Covers for the lock screen and the media controls, from those the app has already downloaded; the show's, when an episode's own can't be had. */
 @OptIn(UnstableApi::class)
 private class ShelfCovers(private val context: Context, private val scope: CoroutineScope) : BitmapLoader {
     override fun supportsMimeType(mimeType: String): Boolean = Util.isBitmapFactorySupportedMimeType(mimeType)
@@ -192,11 +198,12 @@ private class ShelfCovers(private val context: Context, private val scope: Corou
         scope.later { BitmapFactory.decodeByteArray(data, 0, data.size) ?: throw IllegalArgumentException("Not a picture.") }
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> = scope.later {
-        when (val r = SingletonImageLoader.get(context).execute(ImageRequest.Builder(context).data(uri.toString()).size(640).allowHardware(false).build())) {
-            is SuccessResult -> r.image.toBitmap()
-            is ErrorResult -> throw r.throwable
-        }
+        val core = context.afterhours.core
+        picture(uri.toString()) ?: core.playback.current.value?.let { core.library.show(it.sid)?.art }?.let { picture(it) } ?: throw IOException("The picture can't be had.")
     }
+
+    private suspend fun picture(url: String): Bitmap? =
+        SingletonImageLoader.get(context).execute(ImageRequest.Builder(context).data(url).size(640).allowHardware(false).build()).image?.toBitmap()
 }
 
 /** Runs [block] in this scope, for callers that wait with Guava's futures. */

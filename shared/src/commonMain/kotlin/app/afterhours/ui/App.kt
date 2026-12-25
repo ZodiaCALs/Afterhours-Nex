@@ -191,7 +191,7 @@ fun App(platform: Platform, core: AppCore = remember { AppCore(platform) }, onRe
         }
     }
     key(lang) { CompositionLocalProvider(LocalTouch provides platform.touch) { AfterhoursTheme(settings.theme) {
-        if (platform.touch) { TouchShell(app); opening(); return@AfterhoursTheme }
+        if (platform.touch) { TouchShell(app, opening = intro); opening(); return@AfterhoursTheme }
         backHandler(app.nowPlaying || app.pages.size > 1) { app.back() }
         val backdrop = remember { Backdrop() }
         CompositionLocalProvider(LocalGlass provides settings.glass.coerceIn(0f, 1f), LocalBackdrop provides if (settings.lessEffects) null else backdrop) {

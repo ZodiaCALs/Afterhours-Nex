@@ -5,6 +5,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -41,7 +43,8 @@ class Swipe(val label: String, val icon: ImageVector, val color: Color, val run:
 
 /**
  * A row that can be swiped aside for its actions, as in iPadOS's lists: a short swipe shows them, a long one does the first
- * straight away. The first of each list is the one at the edge. Screen readers get them as the row's own actions.
+ * straight away. The first of each list is the one at the edge. A tap on the row puts it back, and so does scrolling or going to
+ * another page. Screen readers get them as the row's own actions.
  */
 @Composable
 fun SwipeRow(app: AppState, id: String, start: List<Swipe>, end: List<Swipe>, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -83,7 +86,10 @@ fun SwipeRow(app: AppState, id: String, start: List<Swipe>, end: List<Swipe>, mo
             val atStart = x.floatValue > 0f
             Actions(if (atStart) start else end, atStart, far, { abs(x.floatValue) }, Modifier.matchParentSize()) { a -> a.run(); slide(0f) }
         }
-        Box(Modifier.graphicsLayer { translationX = x.floatValue }) { content() }
+        Box(Modifier.graphicsLayer { translationX = x.floatValue }) {
+            content()
+            if (showing) Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { slide(0f) } })
+        }
     }
 }
 

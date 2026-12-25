@@ -100,7 +100,7 @@ class Playback(private val player: AudioPlayer, private val library: Library, pr
     /** Where to start an episode: a moment before it was left, or the beginning. */
     fun placeOf(ep: Episode): Long {
         val p = library.progress.value[ep.id]
-        return if (p != null && !p.done && p.t > 5 && !ep.id.startsWith("radio:")) (p.t - 2) * 1000 else 0L
+        return if (p != null && !p.done && p.t > 5 && !ep.live) (p.t - 2) * 1000 else 0L
     }
 
     /** What the player and the system's media controls show for an episode. */
@@ -158,6 +158,7 @@ class Playback(private val player: AudioPlayer, private val library: Library, pr
     }
 
     fun seek(ms: Long) {
+        if (_current.value?.live == true) return
         _state.update { it.copy(positionMs = ms, ended = false) }        // straight away: the player's own answer takes a moment
         if (!waiting) player.seekTo(ms)
         note(moved = true)
@@ -209,7 +210,7 @@ class Playback(private val player: AudioPlayer, private val library: Library, pr
     fun unqueue(id: String) { _queue.update { q -> q.filterNot { it.id == id } }; saveLineup() }
     fun setQueue(eps: List<Episode>) { _queue.value = eps.distinctBy { it.id }; saveLineup() }
 
-    private fun saveLineup() = library.saveLineup(Lineup(_current.value?.takeUnless { it.id.startsWith("radio:") }, _queue.value))
+    private fun saveLineup() = library.saveLineup(Lineup(_current.value, _queue.value))
 
     /** Has an episode in place, to carry on from where it was left when Play is pressed. Nothing is downloaded until then. */
     private fun ready(ep: Episode) {
@@ -258,7 +259,7 @@ class Playback(private val player: AudioPlayer, private val library: Library, pr
 
     private fun loadCaptions(ep: Episode, savedOnly: Boolean = false) {
         captionJob?.cancel()
-        if (ep.id.startsWith("radio:")) { _captions.value = CaptionState(); return }
+        if (ep.live) { _captions.value = CaptionState(); return }
         _captions.value = CaptionState(status = "Loading captions…", working = true)
         captionJob = scope.launch {
             val found = withContext(Dispatchers.Default) { library.loadCues(ep.id)?.let { CaptionState(it, source = "auto") } ?: if (savedOnly) null else transcript(ep) }

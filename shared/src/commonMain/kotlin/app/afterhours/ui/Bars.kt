@@ -47,8 +47,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.afterhours.core.live
 import app.afterhours.core.name
-import app.afterhours.core.art
 import app.afterhours.core.tr
 import app.afterhours.resources.Res
 import app.afterhours.resources.afterhours_icon
@@ -248,19 +248,19 @@ internal fun PlayerCapsule(app: AppState, width: Dp) {
     Row(Modifier.width(room).height(PLAYER).pressable(ia, 0.985f).floating(CircleShape)
         .draggable(rememberDraggableState { dy -> pulled[0] += dy; if (pulled[0] < up) app.nowPlaying = true }, Orientation.Vertical, onDragStarted = { pulled[0] = 0f })
         .clickable(ia, null, onClickLabel = tr("Open Now Playing")) { app.nowPlaying = true }.padding(start = 10.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Artwork(e.image.ifBlank { show?.art.orEmpty() }, show?.name ?: e.title, Modifier.size(44.dp), corner = 11.dp, shadow = false, small = true, style = if (e.image.isBlank()) show?.coverStyle.orEmpty() else "")
+        EpisodeArt(e, show, Modifier.size(44.dp), corner = 11.dp, shadow = false, small = true)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(e.title, style = Type.cardTitle, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val p = preparing
             val under = if (p != null) tr(p.first) else show?.name ?: e.desc.takeIf { e.sid == "radio" || e.sid == "video" }.orEmpty()
             if (under.isNotBlank()) Text(under, style = Type.cardSub, color = if (p?.second == -2f) look.accent else look.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (room >= 420.dp) TouchIcon(tr("Back 15 seconds"), { app.playback.skip(-15) }) { SkipIcon(true, 15, look.text, 25.dp) }
+        if (room >= 420.dp && !e.live) TouchIcon(tr("Back 15 seconds"), { app.playback.skip(-15) }) { SkipIcon(true, 15, look.text, 25.dp) }
         PlayRing(app, 46.dp)
-        TouchIcon(tr("Forward 30 seconds"), { app.playback.skip(30) }) { SkipIcon(false, 30, look.text, 25.dp) }
+        if (!e.live) TouchIcon(tr("Forward 30 seconds"), { app.playback.skip(30) }) { SkipIcon(false, 30, look.text, 25.dp) }
         if (room >= 560.dp) {
             val settings by app.library.settings.collectAsState()
-            SpeedButton(app, settings.speed, look.text)
+            if (!e.live) SpeedButton(app, settings.speed, look.text)
             PlainButton(WebIcons.Queue, tr("Up Next"), tint = look.text) { app.panel = "queue"; app.nowPlaying = true }
         }
     }

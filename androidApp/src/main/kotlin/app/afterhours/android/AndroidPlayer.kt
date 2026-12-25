@@ -97,17 +97,20 @@ class AndroidPlayer(private val context: Context) : AudioPlayer {
     private fun refill(c: MediaController) {
         val last = item ?: return
         if (c.mediaItemCount > 0) return
-        c.setMediaItem(last.asMediaItem(), _state.value.positionMs)
+        c.put(last, _state.value.positionMs)
         c.setPlaybackSpeed(speed)
         c.prepare()
     }
+
+    /** Loads [item] at [ms]; a station is joined where it is now, however long it had been playing. */
+    private fun MediaController.put(item: PlayItem, ms: Long) = if (ms > 0 && !item.isStation) setMediaItem(item.asMediaItem(), ms) else setMediaItem(item.asMediaItem())
 
     /** Notes what the service has started by itself, from Android's media controls. */
     fun adopt(item: PlayItem) = onMain { this.item = item }
 
     override fun load(item: PlayItem, startMs: Long, play: Boolean) = ask(anew = true) { c ->
         this.item = item
-        c.setMediaItem(item.asMediaItem(), startMs)
+        c.put(item, startMs)
         c.prepare()
         c.playWhenReady = play
     }
@@ -128,7 +131,7 @@ class AndroidPlayer(private val context: Context) : AudioPlayer {
             playing = playing,
             buffering = c.playbackState == Player.STATE_BUFFERING,
             positionMs = c.currentPosition.coerceAtLeast(0),
-            durationMs = if (duration == C.TIME_UNSET || duration < 0) 0 else duration,
+            durationMs = if (duration == C.TIME_UNSET || duration < 0 || c.isCurrentMediaItemLive) 0 else duration,
             speed = c.playbackParameters.speed,
             ended = c.playbackState == Player.STATE_ENDED,
             error = error,
@@ -137,11 +140,13 @@ class AndroidPlayer(private val context: Context) : AudioPlayer {
     }
 }
 
+private val PlayItem.isStation get() = id.startsWith("radio:")
+
 /** An episode or a station for the service to play, and what the lock screen and the media controls say about it. */
 @OptIn(UnstableApi::class)
 fun PlayItem.asMediaItem(): MediaItem = MediaItem.Builder().setMediaId(id).setUri(url)
     .apply { if (url.contains("m3u8", ignoreCase = true)) setMimeType(MimeTypes.APPLICATION_M3U8) }
     .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(show).setIsPlayable(true).setIsBrowsable(false)
-        .setMediaType(if (id.startsWith("radio:")) MediaMetadata.MEDIA_TYPE_RADIO_STATION else MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
+        .setMediaType(if (isStation) MediaMetadata.MEDIA_TYPE_RADIO_STATION else MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
         .setArtworkUri(image.ifBlank { null }?.toUri()).build())
     .build()

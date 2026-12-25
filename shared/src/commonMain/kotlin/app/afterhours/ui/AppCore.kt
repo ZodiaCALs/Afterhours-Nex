@@ -293,6 +293,7 @@ class AppState(val core: AppCore, val scope: CoroutineScope, saved: String = "")
 
     private fun travelTo(target: Float, from: Float, velocity: Float = 0f) {
         trip?.cancel()
+        openRow = null
         travel = from                                // straight away, so the page never shows for a frame where it's going to be
         trip = scope.launch {
             animate(from, target, velocity, spring(dampingRatio = 1f, stiffness = 330f, visibilityThreshold = 0.0005f)) { v, _ -> travel = v.coerceIn(0f, 1f) }
@@ -300,7 +301,7 @@ class AppState(val core: AppCore, val scope: CoroutineScope, saved: String = "")
         }
     }
 
-    private fun settle() { trip?.cancel(); leaving = null; travel = 0f }
+    private fun settle() { trip?.cancel(); openRow = null; leaving = null; travel = 0f }
 
     private fun arrive() {
         arrival?.cancel()

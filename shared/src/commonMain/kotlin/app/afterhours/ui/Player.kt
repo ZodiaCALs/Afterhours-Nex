@@ -123,36 +123,38 @@ fun TouchNowPlaying(app: AppState) {
     val e = ep
     if (e == null) { LaunchedEffect(Unit) { app.nowPlaying = false }; return }
     val show = remember(shows, e.sid) { shows.firstOrNull { it.sid == e.sid } }
-    val art = e.image.ifBlank { show?.art.orEmpty() }
-    val design = if (e.image.isBlank()) show?.coverStyle.orEmpty() else ""
+    var lost by remember(e.image) { mutableStateOf(false) }              // the episode's own picture can't be had, so it's the show's cover
+    val own = e.image.isNotBlank() && !lost
+    val art = if (own) e.image else show?.art.orEmpty()
+    val design = if (own) "" else show?.coverStyle.orEmpty()
     val name = show?.name ?: e.title
     LookProvider(DarkLook) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF101014)).pointerInput(Unit) { detectTapGestures { } }) {
-            if (LocalBackdrop.current != null) SoftCover(art, name, design)
+            if (LocalBackdrop.current != null) SoftCover(art, name, design) { lost = true }
             else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.hsl(hueOf(name), 0.42f, 0.3f), Color(0xFF101014)))))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.3f), Color.Black.copy(alpha = 0.62f)))))
             val low = maxHeight < 520.dp && maxWidth > maxHeight          // a phone on its side
             val wide = !low && maxWidth >= 720.dp && maxWidth > maxHeight * 0.95f
             val roomy = maxWidth >= 700.dp           // a tablet held upright, with room for captions as big as beside the cover
-            val panel = app.panel ?: when {          // until the listener chooses: captions when there are some, otherwise the notes if there's room for them
+            val panel = app.panel?.takeUnless { e.live && it == "captions" } ?: when {          // until the listener chooses: captions when there are some, otherwise the notes if there's room for them
                 low -> ""
                 settings.captions && cap.cues.isNotEmpty() -> "captions"
                 !wide -> ""
                 e.desc.isNotBlank() -> "notes"
                 else -> "queue"
             }
-            val cover = @Composable { m: Modifier -> Cover(app, art, name, design, m) }
+            val cover = @Composable { m: Modifier -> Cover(app, art, name, design, m) { lost = true } }
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 TopRow(app, e, show)
                 when {
                     low -> Row(Modifier.fillMaxSize().padding(start = 28.dp, end = 28.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(0.42f).fillMaxHeight(), contentAlignment = Alignment.Center) { if (panel.isEmpty()) cover(Modifier) else Panel(app, panel, e, Modifier.fillMaxSize(), compact = true) }
-                        Column(Modifier.weight(0.58f)) { Titles(app, e, show); Transport(app, e); Tools(app, panel) }
+                        Column(Modifier.weight(0.58f)) { Titles(app, e, show); Transport(app, e); Tools(app, panel, e.live) }
                     }
                     wide -> SideBySide(panel.isNotEmpty(), left = {
                         Column(Modifier.fillMaxSize().padding(start = 40.dp, end = 40.dp, bottom = 22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                             Box(Modifier.weight(1f, fill = false).widthIn(max = 460.dp)) { cover(Modifier) }
-                            Column(Modifier.padding(top = 24.dp).widthIn(max = 460.dp)) { Titles(app, e, show); Transport(app, e); Tools(app, panel) }
+                            Column(Modifier.padding(top = 24.dp).widthIn(max = 460.dp)) { Titles(app, e, show); Transport(app, e); Tools(app, panel, e.live) }
                         }
                     }, right = {
                         val last = remember { arrayOf(panel) }
@@ -165,13 +167,13 @@ fun TouchNowPlaying(app: AppState) {
                             Titles(app, e, show)
                         } else {
                             Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Artwork(art, name, Modifier.size(64.dp), corner = 12.dp, shadow = false, style = design)
+                                Artwork(art, name, Modifier.size(64.dp), corner = 12.dp, shadow = false, style = design, onLost = { lost = true })
                                 Box(Modifier.padding(start = 14.dp)) { Titles(app, e, show, small = true) }
                             }
                             Panel(app, panel, e, Modifier.weight(1f).fillMaxWidth(), compact = !roomy)
                         }
                         Transport(app, e)
-                        Tools(app, panel)
+                        Tools(app, panel, e.live)
                     }
                 }
             }
@@ -181,20 +183,20 @@ fun TouchNowPlaying(app: AppState) {
 
 /** The cover, well out of focus, behind everything. It's worked out at a sixteenth of the size: this blurred, nobody can tell. */
 @Composable
-private fun SoftCover(art: String, name: String, design: String) {
+private fun SoftCover(art: String, name: String, design: String, onLost: () -> Unit) {
     val small = 16
     Box(Modifier.fillMaxSize().layout { m, c ->
         val p = m.measure(Constraints.fixed((c.maxWidth / small).coerceAtLeast(1) + 1, (c.maxHeight / small).coerceAtLeast(1) + 1))
         layout(c.maxWidth, c.maxHeight) { p.placeWithLayer(0, 0) { transformOrigin = TransformOrigin(0f, 0f); scaleX = small.toFloat(); scaleY = small.toFloat() } }
-    }.blur(4.5.dp)) { Artwork(art, name, Modifier.fillMaxSize(), corner = 0.dp, shadow = false, small = true, style = if (design.isBlank()) "" else design.substringBefore(";t=") + ";t=") }
+    }.blur(4.5.dp)) { Artwork(art, name, Modifier.fillMaxSize(), corner = 0.dp, shadow = false, small = true, style = if (design.isBlank()) "" else design.substringBefore(";t=") + ";t=", onLost = onLost) }
 }
 
 /** The cover: full size while it plays, and a little smaller when it's paused. */
 @Composable
-private fun Cover(app: AppState, art: String, name: String, design: String, modifier: Modifier) {
+private fun Cover(app: AppState, art: String, name: String, design: String, modifier: Modifier, onLost: () -> Unit) {
     val playing by app.playingNow.collectAsState()
     val big = animateFloatAsState(if (playing) 1f else 0.88f, spring(dampingRatio = 0.66f, stiffness = 200f), label = "cover")
-    Artwork(art, name, modifier.aspectRatio(1f).graphicsLayer { scaleX = big.value; scaleY = big.value }, corner = 18.dp, style = design)
+    Artwork(art, name, modifier.aspectRatio(1f).graphicsLayer { scaleX = big.value; scaleY = big.value }, corner = 18.dp, style = design, onLost = onLost)
 }
 
 @Composable
@@ -229,7 +231,7 @@ private fun Titles(app: AppState, e: Episode, show: Show?, small: Boolean = fals
     }
 }
 
-/** The scrubber and the buttons under it. */
+/** The scrubber and the buttons under it. A live station can only be stopped and started. */
 @Composable
 private fun Transport(app: AppState, e: Episode) {
     val st = app.playback.state.collectAsState()
@@ -238,10 +240,12 @@ private fun Transport(app: AppState, e: Episode) {
     val queue by app.playback.queue.collectAsState()
     val episodes by app.library.episodes.collectAsState()
     val more = remember(e.id, queue, episodes) { app.playback.nextEpisode() != null }
-    TouchScrubber(app, Modifier.padding(top = 12.dp))
+    TouchScrubber(app, e.live, Modifier.padding(top = 12.dp))
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        PlainButton(WebIcons.Prev, tr("Start of episode"), tint = Color.White, size = 52.dp) { app.playback.seek(0) }
-        TouchIcon(tr("Back 15 seconds"), { app.playback.skip(-15) }, size = 56.dp, tint = Color.White) { SkipIcon(true, 15, Color.White, 34.dp) }
+        if (!e.live) {
+            PlainButton(WebIcons.Prev, tr("Start of episode"), tint = Color.White, size = 52.dp) { app.playback.seek(0) }
+            TouchIcon(tr("Back 15 seconds"), { app.playback.skip(-15) }, size = 56.dp, tint = Color.White) { SkipIcon(true, 15, Color.White, 34.dp) }
+        } else if (more) Spacer(Modifier.size(52.dp))
         val ia = remember { MutableInteractionSource() }
         val turn = turning(loading)
         Box(Modifier.pressable(ia, 0.9f).size(72.dp).clip(CircleShape).background(Color.White).clickable(ia, null, role = Role.Button) { app.playback.toggle() }.drawBehind {
@@ -249,20 +253,20 @@ private fun Transport(app: AppState, e: Episode) {
         }, contentAlignment = Alignment.Center) {
             Icon(if (playing) WebIcons.Pause else WebIcons.Play, contentDescription = tr(if (playing) "Pause" else "Play"), tint = Ink, modifier = Modifier.size(38.dp))
         }
-        TouchIcon(tr("Forward 30 seconds"), { app.playback.skip(30) }, size = 56.dp, tint = Color.White) { SkipIcon(false, 30, Color.White, 34.dp) }
-        PlainButton(WebIcons.Next, tr("Next episode"), tint = Color.White, size = 52.dp, enabled = more) { app.playback.next() }
+        if (!e.live) TouchIcon(tr("Forward 30 seconds"), { app.playback.skip(30) }, size = 56.dp, tint = Color.White) { SkipIcon(false, 30, Color.White, 34.dp) }
+        if (!e.live || more) PlainButton(WebIcons.Next, tr("Next episode"), tint = Color.White, size = 52.dp, enabled = more) { app.playback.next() }
     }
 }
 
 /** Speed, sleep timer and output, then what to show beside the cover. */
 @Composable
-private fun Tools(app: AppState, panel: String) {
+private fun Tools(app: AppState, panel: String, live: Boolean) {
     val settings by app.library.settings.collectAsState()
     Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        SpeedButton(app, settings.speed, Color.White)
+        if (!live) SpeedButton(app, settings.speed, Color.White)
         SleepButton(app, Color.White)
         if (app.platform.canChooseOutput) PlainButton(WebIcons.Output, tr("Speakers and headphones"), tint = Color.White) { app.platform.showOutputs() }
-        for ((id, icon, label) in PANELS) PanelButton(icon, tr(label), panel == id) {
+        for ((id, icon, label) in PANELS) if (!live || id != "captions") PanelButton(icon, tr(if (live && id == "notes") STATION else label), panel == id) {
             app.panel = if (panel == id) "" else id
             if (id == "captions" && panel != id && !settings.captions) app.library.updateSettings { it.copy(captions = true) }
         }
@@ -270,6 +274,7 @@ private fun Tools(app: AppState, panel: String) {
 }
 
 private val PANELS = listOf(Triple("captions", WebIcons.Quote, "Captions"), Triple("notes", WebIcons.Info, "About this episode"), Triple("queue", WebIcons.Queue, "Up Next"))
+private const val STATION = "About this station"      // what the notes are called for one
 
 @Composable
 private fun PanelButton(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
@@ -296,10 +301,10 @@ private fun SideBySide(open: Boolean, left: @Composable () -> Unit, right: @Comp
 
 /** Where the episode is. It moves with the finger from wherever it's touched, and grows while it's held. */
 @Composable
-private fun TouchScrubber(app: AppState, modifier: Modifier) {
+private fun TouchScrubber(app: AppState, station: Boolean, modifier: Modifier) {
     val st = app.playback.state.collectAsState()
     val live by remember(st) { derivedStateOf { st.value.durationMs <= 0 && st.value.positionMs > 2000 } }
-    if (live) {
+    if (station || live) {
         Row(modifier.fillMaxWidth().height(52.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFFF453A)))
             Text(tr("LIVE"), style = Type.meta.copy(letterSpacing = 1.sp), color = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(start = 7.dp))
@@ -368,10 +373,10 @@ private fun Panel(app: AppState, panel: String, e: Episode, modifier: Modifier, 
             "captions" -> CaptionPanel(app, compact)
             "queue" -> QueuePanel(app, e)
             "notes" -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState(), flingBehavior = gliding())) {
-                PanelTitle(tr("About this episode"))
+                PanelTitle(tr(if (e.live) STATION else "About this episode"))
                 val facts = listOf(if (e.date > 0) fmtDate(e.date) else "", fmtLength(e.duration)).filter { it.isNotBlank() }.joinToString(" · ")
                 if (facts.isNotBlank()) Text(facts, style = Type.meta, color = Color.White.copy(alpha = 0.6f), modifier = Modifier.padding(bottom = 10.dp))
-                if (e.desc.isBlank()) Text(tr("This episode came without notes."), style = Type.body, color = Color.White.copy(alpha = 0.6f))
+                if (e.desc.isBlank()) Text(tr(if (e.live) "There’s nothing more about it in the directory." else "This episode came without notes."), style = Type.body, color = Color.White.copy(alpha = 0.6f))
                 else Text(linked(app, e, look.accent), style = Type.body.copy(lineHeight = 26.sp), color = Color.White.copy(alpha = 0.88f), modifier = Modifier.padding(bottom = 32.dp))
             }
             else -> Spacer(Modifier.fillMaxSize())
@@ -450,7 +455,7 @@ private fun QueueRow(app: AppState, q: Episode, held: Boolean, onClick: () -> Un
     val show = app.library.show(q.sid)
     Row(Modifier.fillMaxWidth().height(QUEUE_ROW).clip(RoundedCornerShape(14.dp)).background(if (held) LIFTED else Color.Transparent).clickable(onClick = onClick).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Artwork(q.image.ifBlank { show?.art.orEmpty() }, show?.name ?: q.title, Modifier.size(48.dp), corner = 9.dp, shadow = false, small = true, style = if (q.image.isBlank()) show?.coverStyle.orEmpty() else "")
+        EpisodeArt(q, show, Modifier.size(48.dp), corner = 9.dp, shadow = false, small = true)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(q.title, style = Type.cardTitle, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val facts = listOf(show?.name.orEmpty(), fmtLength(q.duration)).filter { it.isNotBlank() }.joinToString(" · ")

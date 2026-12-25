@@ -305,6 +305,24 @@ class LibraryTest {
         }
     }
 
+    @Test fun remembersAStationButNotAPlaceInIt() = runTest {
+        val disk = shelf("a")
+        val station = Radio.episode(Station(stationuuid = "7", name = "Night FM", url_resolved = "https://x.example/live"))
+        playing(disk) { lib, playback, player ->
+            playback.play(station)
+            player.at(900); time += 60_000; player.at(901)
+            playback.skip(30)
+            assertEquals(901_000L, player.state.value.positionMs, "there's nowhere to skip to")
+            assertTrue(lib.progress.value.isEmpty())
+        }
+        playing(disk) { _, playback, player ->
+            playback.restore()
+            assertEquals(station, playback.current.value)
+            playback.toggle()
+            assertEquals(station.id to 0L, player.loads.single().let { it.first.id to it.second })
+        }
+    }
+
     @Test fun picksUpWhatAndroidResumed() = runTest {
         val disk = shelf("a")
         playing(disk) { lib, playback, _ -> playback.play(lib.episode("a-1")!!) }

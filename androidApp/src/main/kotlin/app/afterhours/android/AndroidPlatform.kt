@@ -108,6 +108,9 @@ class AndroidPlatform(private val app: AfterhoursApp) : Platform {
         val window = LocalActivity.current?.window ?: return
         LaunchedEffect(window, dark) {
             WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
+            // before Android 10, which tints it by itself, the strip behind the buttons along the bottom has to suit them too
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 29) window.navigationBarColor = if (dark) 0x801B1B1B.toInt() else 0xE6FFFFFF.toInt()
         }
     }
 

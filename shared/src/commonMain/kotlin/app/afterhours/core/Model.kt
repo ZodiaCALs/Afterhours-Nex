@@ -45,6 +45,9 @@ data class Episode(
     val transcript: String = "",         // a transcript the feed links to, for captions later
 )
 
+/** Whether it's a radio station: live, with no beginning or end, so there's nothing to skip or to come back to. */
+val Episode.live: Boolean get() = sid == "radio"
+
 @Serializable
 data class Progress(val t: Long = 0, val d: Long = 0, val at: Long = 0, val done: Boolean = false)
 

@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
@@ -41,15 +42,20 @@ import app.afterhours.core.tr
 /**
  * The menu from the film: a rounded dark panel with a hairline rim and a deep soft shadow, items with rounded highlights,
  * and destructive ones in red. It grows in from where it opens: beside the pointer for a right-click ([at], in the
- * anchor's own coordinates), or under its button, and above it when there isn't room below.
+ * anchor's own coordinates), or under its button, and above it when there isn't room below. When there's room on neither side,
+ * it goes over the button, and a long one scrolls.
  */
 @Composable
 fun GlassMenu(expanded: Boolean, onDismiss: () -> Unit, at: IntOffset? = null, width: Dp = 232.dp, content: @Composable ColumnScope.() -> Unit) {
     if (!expanded) return
     val touch = LocalTouch.current
+    val density = LocalDensity.current
     val air = if (touch) 48.dp else 10.dp            // on Android the menu is a window of its own, which has to be big enough for its shadow
-    val spare = with(LocalDensity.current) { (air - 10.dp).roundToPx() }
-    val provider = remember(at, spare) {
+    val spare = with(density) { (air - 10.dp).roundToPx() }
+    val top = WindowInsets.safeDrawing.getTop(density)                   // between the system's bars, and above the keyboard
+    val bottom = LocalWindowInfo.current.containerSize.height - WindowInsets.safeDrawing.getBottom(density)
+    val tallest = with(density) { (bottom - top).toDp() - 20.dp }.coerceIn(88.dp, 460.dp)
+    val provider = remember(at, spare, top, bottom) {
         object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
                 val w = popupContentSize.width - spare * 2
@@ -57,8 +63,8 @@ fun GlassMenu(expanded: Boolean, onDismiss: () -> Unit, at: IntOffset? = null, w
                 val x = (anchorBounds.left + (at?.x ?: 0)).coerceIn(0, (windowSize.width - w).coerceAtLeast(0))
                 val below = if (at != null) anchorBounds.top + at.y else anchorBounds.bottom + 4
                 val above = (if (at != null) anchorBounds.top + at.y else anchorBounds.top - 4) - h
-                val y = if (below + h <= windowSize.height || above < 0) below else above
-                return IntOffset(x - spare, y.coerceAtLeast(0) - spare)
+                val y = when { below + h <= bottom -> below; above >= top -> above; else -> (bottom - h).coerceAtLeast(top) }
+                return IntOffset(x - spare, y - spare)
             }
         }
     }
@@ -68,7 +74,7 @@ fun GlassMenu(expanded: Boolean, onDismiss: () -> Unit, at: IntOffset? = null, w
             val shape = RoundedCornerShape(if (touch) 20.dp else 14.dp)
             val dark = look.dark
             val aside = if (touch) Modifier.pointerInput(Unit) { detectTapGestures { onDismiss() } } else Modifier        // a tap beside it, in that spare room
-            Column(aside.padding(air).width(if (touch) width + 28.dp else width).heightIn(max = 460.dp)
+            Column(aside.padding(air).width(if (touch) width + 28.dp else width).heightIn(max = tallest)
                 .shadow(if (touch) 18.dp else 26.dp, shape, ambientColor = Color(0x80000000), spotColor = Color(0x80000000)).clip(shape)
                 .background(if (dark) Color(0xF2282830) else Color(0xF7FAFAFC))
                 .border(1.dp, if (dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f), shape)

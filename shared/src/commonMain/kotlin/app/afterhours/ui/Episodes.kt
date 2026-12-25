@@ -62,7 +62,7 @@ fun EpisodeMenuItems(app: AppState, ep: Episode, list: List<Episode>? = null, pl
         }
         MenuRule()
     }
-    if (ep.sid != "radio") {
+    if (!ep.live) {
         val done = progress[ep.id]?.done == true
         MenuItem(tr(if (done) "Mark as not played" else "Mark as played"), { close(); app.markPlayed(ep, !done) }, icon = if (done) WebIcons.Swap else WebIcons.Check)
     }
@@ -110,7 +110,7 @@ internal fun TouchEpisodeRow(app: AppState, ep: Episode, showTitle: String?, lis
                 .clickable(ia, LocalIndication.current) { app.openEpisode(ep) }.padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 10.dp)) {
                 if (showTitle != null) {
                     val sh = remember(ep.sid) { app.library.show(ep.sid) }
-                    Artwork(ep.image.ifBlank { sh?.art.orEmpty() }, showTitle, Modifier.padding(end = 14.dp).size(80.dp), corner = 12.dp, small = true, style = if (ep.image.isBlank()) sh?.coverStyle.orEmpty() else "")
+                    EpisodeArt(ep, sh, Modifier.padding(end = 14.dp).size(80.dp), corner = 12.dp, small = true, name = showTitle)
                 }
                 Column(Modifier.weight(1f)) {
                     Row(Modifier.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -160,7 +160,7 @@ internal fun TouchUpNextCard(app: AppState, ep: Episode) {
     Row(Modifier.padding(horizontal = 6.dp).width(minOf(340.dp + more, LocalPageWidth.current - gutter * 2)).height(136.dp + more).pressable(ia).menuOnHold(app, 24.dp) { close -> EpisodeMenuItems(app, ep, close = close) }
         .clip(shape).background(Brush.linearGradient(listOf(Color.hsl(hue, 0.42f, if (dark) 0.25f else 0.92f), Color.hsl((hue + 34f) % 360f, 0.36f, if (dark) 0.18f else 0.88f))))
         .clickable(ia, null) { app.playback.listen(ep) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Artwork(ep.image.ifBlank { show?.art.orEmpty() }, name, Modifier.size(108.dp + more / 2), corner = 14.dp, style = if (ep.image.isBlank()) show?.coverStyle.orEmpty() else "")
+        EpisodeArt(ep, show, Modifier.size(108.dp + more / 2), corner = 14.dp)
         Column(Modifier.fillMaxHeight().padding(start = 14.dp)) {
             Text(name, style = Type.meta, color = look.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(ep.title, style = Type.cardTitle, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))

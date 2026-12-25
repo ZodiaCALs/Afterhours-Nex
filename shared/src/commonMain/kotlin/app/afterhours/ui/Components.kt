@@ -97,7 +97,7 @@ private val Paper = Color(0xFFF6F6F8)
  * screens, where there are many of them on the move, only the big ones do, and the rest have a fine edge.
  */
 @Composable
-fun Artwork(url: String, title: String, modifier: Modifier = Modifier, corner: Dp = 10.dp, shadow: Boolean = !LocalTouch.current, small: Boolean = false, style: String = "") {
+fun Artwork(url: String, title: String, modifier: Modifier = Modifier, corner: Dp = 10.dp, shadow: Boolean = !LocalTouch.current, small: Boolean = false, style: String = "", onLost: () -> Unit = {}) {
     val hue = remember(title) { hueOf(title) }
     val letter = remember(title) { title.trim().let { it.take(if (it.firstOrNull()?.isHighSurrogate() == true) 2 else 1) }.uppercase() }
     val design = remember(style) { Design.parse(style) }
@@ -138,9 +138,17 @@ fun Artwork(url: String, title: String, modifier: Modifier = Modifier, corner: D
             val px = with(LocalDensity.current) { 80.dp.roundToPx() }.coerceAtLeast(160)
             val request = remember(ctx, url, small, px) { ImageRequest.Builder(ctx).data(url).crossfade(260).apply { if (small) size(px) }.build() }
             AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                onSuccess = { here = if (it.result.dataSource == DataSource.MEMORY_CACHE) 2 else 1 })
+                onSuccess = { here = if (it.result.dataSource == DataSource.MEMORY_CACHE) 2 else 1 }, onError = { onLost() })
         }
     }
+}
+
+/** An episode's own picture; or its show's cover, when it has none or it can't be had. */
+@Composable
+fun EpisodeArt(ep: Episode, show: Show?, modifier: Modifier = Modifier, corner: Dp = 10.dp, shadow: Boolean = !LocalTouch.current, small: Boolean = false, name: String = show?.name ?: ep.title) {
+    var lost by remember(ep.image) { mutableStateOf(false) }
+    val own = ep.image.isNotBlank() && !lost
+    Artwork(if (own) ep.image else show?.art.orEmpty(), name, modifier, corner, shadow, small, style = if (own) "" else show?.coverStyle.orEmpty(), onLost = { lost = true })
 }
 
 @Composable

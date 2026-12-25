@@ -294,8 +294,8 @@ fun ShelfScreen(app: AppState) {
                 }
             }
         }
-        for ((label, list) in groups) {
-            item(key = "h-$label", span = { GridItemSpan(maxLineSpan) }) { CompositionLocalProvider(LocalGutter provides 6.dp) { SectionTitle(label, null) } }
+        groups.forEachIndexed { i, (label, list) ->           // numbered, because a group can have a category's name
+            item(key = "h:$i:$label", span = { GridItemSpan(maxLineSpan) }) { CompositionLocalProvider(LocalGutter provides 6.dp) { SectionTitle(label, null) } }
             items(list, key = { it.sid }) { s ->
                 var menu by remember { mutableStateOf(false) }
                 Box {
@@ -326,7 +326,7 @@ private fun TouchShelf(app: AppState, count: Int, groups: List<Pair<String, List
     PageGrid(GridCells.Adaptive(if (LocalCompact.current) 150.dp else 176.dp), gutter - 6.dp) {
         item(key = "title", span = { GridItemSpan(maxLineSpan) }) { CompositionLocalProvider(LocalGutter provides 6.dp) { PageTitle(tr("Library"), if (ready) tr("$count shows") else null) } }
         groups.forEachIndexed { i, (label, list) ->
-            item(key = "h-$label", span = { GridItemSpan(maxLineSpan) }) { CompositionLocalProvider(LocalGutter provides 6.dp) { Box(Modifier.padding(top = if (i == 0) 0.dp else 4.dp)) { SectionTitle(label, null) } } }
+            item(key = "h:$i:$label", span = { GridItemSpan(maxLineSpan) }) { CompositionLocalProvider(LocalGutter provides 6.dp) { Box(Modifier.padding(top = if (i == 0) 0.dp else 4.dp)) { SectionTitle(label, null) } } }
             items(list, key = { it.sid }, contentType = { "show" }) { s -> TouchShowTile(app, s, Modifier.padding(bottom = 6.dp)) }
         }
         if (ready && count == 0) item(key = "none", span = { GridItemSpan(maxLineSpan) }) {
@@ -488,7 +488,7 @@ class Finder {
                 } else {
                     val found = Apple.search(term, "us", 25).distinctBy { it.feedUrl }
                     val single = if (topics) attempt { Topics.episodes(term) } else emptyList()
-                    val seen = if (topics) Video.bridge?.takeIf { it.available }?.let { b -> attempt { b.search(term, 6) } }.orEmpty() else emptyList()
+                    val seen = if (topics) Video.bridge?.takeIf { it.available }?.let { b -> attempt { b.search(term, 6).distinctBy { it.url } } }.orEmpty() else emptyList()
                     shows = found; episodes = single; videos = seen
                     if (found.isEmpty() && single.isEmpty() && seen.isEmpty()) error = tr("No shows found. Try fewer words, or paste the feed link.")
                 }

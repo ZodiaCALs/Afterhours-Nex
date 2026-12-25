@@ -166,7 +166,7 @@ internal fun TouchEpisodePage(app: AppState, ep: Episode, showName: String, open
     }
     PageList(hero = true) {
         item(key = "hero") {
-            PageHero(name, { m -> Artwork(ep.image.ifBlank { show?.art.orEmpty() }, name, m, corner = 20.dp, shadow = true, style = if (ep.image.isBlank()) show?.coverStyle.orEmpty() else "") }) { middle ->
+            PageHero(name, { m -> EpisodeArt(ep, show, m, corner = 20.dp, shadow = true, name = name) }) { middle ->
                 val facts = listOf(if (ep.date > 0) fmtDate(ep.date) else "", fmtLength(ep.duration)).filter { it.isNotBlank() }.joinToString(" · ")
                 if (facts.isNotBlank()) Text(facts, style = Type.meta, color = look.text2)
                 HeroTitle(ep.title, middle, 30f)

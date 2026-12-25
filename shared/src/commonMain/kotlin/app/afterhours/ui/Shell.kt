@@ -34,6 +34,9 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -68,16 +71,20 @@ private val AIR = 12.dp                              // between the tabs along t
 
 private val Calm = spring<Float>(dampingRatio = 1f, stiffness = 320f)
 
+/** The window on tablets and phones. While the [opening] animation plays over it, the system's bars suit that. */
 @Composable
-fun TouchShell(app: AppState) {
+fun TouchShell(app: AppState, opening: Boolean) {
     val settings by app.library.settings.collectAsState()
     val platform = app.platform
     val backdrop = remember { Backdrop() }
     val blur = platform.blur && !settings.lessEffects
-    platform.SystemBars(dark = look.dark || app.nowPlaying)
+    val tidy = remember(app) { object : NestedScrollConnection {          // scrolling puts back a row that was swiped aside
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset { if (available.y != 0f) app.openRow = null; return Offset.Zero }
+    } }
+    platform.SystemBars(dark = look.dark || app.nowPlaying || opening)
     platform.BackGesture(app.canGoBack, { app.dragBack(it) }, { app.endBack(it) })
     CompositionLocalProvider(LocalGlass provides settings.glass.coerceIn(0f, 1f), LocalBackdrop provides if (blur) backdrop else null, LocalOverscrollFactory provides RubberBands) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(look.bg)) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(look.bg).nestedScroll(tidy)) {
             val room = when { maxWidth < 600.dp -> Room.Narrow; maxWidth < 840.dp || maxHeight < 480.dp -> Room.Medium; else -> Room.Wide }
             CompositionLocalProvider(LocalRoom provides room) { Window(app, room, maxWidth, settings.sidebar, backdrop, blur) }
         }
