@@ -32,7 +32,9 @@ import androidx.compose.ui.zIndex
 import app.afterhours.core.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @Composable
@@ -373,7 +375,10 @@ fun ShowScreen(app: AppState, sid: String) {
         app.library.complete.first { it }
         if (app.library.episodes.value[sid].isNullOrEmpty() && show.status == "ready") app.library.refreshNow(sid)
     }
-    if (LocalTouch.current) { TouchShowPage(app, show, list, sid in loading, errors[sid]); return }
+    val held by remember { app.library.setup.map { it.note }.distinctUntilChanged() }.collectAsState(app.library.setup.value.note)      // what keeps the search for the poster shows waiting
+    val busy = sid in loading || show.status == "pending" && held.isBlank()
+    val note = showNote(show, errors[sid], held)
+    if (LocalTouch.current) { TouchShowPage(app, show, list, busy, note); return }
     var limit by remember(sid) { mutableStateOf(60) }
     val compact = LocalCompact.current
     val dark = look.dark
@@ -402,7 +407,7 @@ fun ShowScreen(app: AppState, sid: String) {
                             if (show.source == "local") RoundButton(WebIcons.Plus, tr("Import audio files"), {
                                 scope.launch { app.takeAudio(app.platform.openAudio()) }
                             }) else {
-                                RoundButton(WebIcons.Refresh, tr("Check for new episodes"), { scope.launch { val err = app.library.refreshNow(sid); app.say(tr(err ?: "This show is up to date.")) } })
+                                RoundButton(WebIcons.Refresh, tr("Check for new episodes"), { if (show.status != "ready") app.library.retryMissing() else scope.launch { val err = app.library.refreshNow(sid); app.say(tr(err ?: "This show is up to date.")) } })
                                 RoundButton(WebIcons.Swap, tr("Change source"), { app.asking = "source" to sid })
                             }
                             if (site.startsWith("http")) RoundButton(WebIcons.Link, tr("Website"), { app.platform.openUrl(site) })
@@ -422,8 +427,7 @@ fun ShowScreen(app: AppState, sid: String) {
             }
         }
         item {
-            val note = showNote(show, errors[sid])
-            if (sid in loading) Column(Modifier.padding(horizontal = gutter, vertical = 12.dp)) {
+            if (busy) Column(Modifier.padding(horizontal = gutter, vertical = 12.dp)) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape), color = look.accent, trackColor = look.fill2)
                 Text(tr(if (show.source == "web") "Looking through the show’s website…" else "Finding this show’s feed…"), style = Type.cardSub, color = look.text2, modifier = Modifier.padding(top = 8.dp))
             } else if (note != null) Text(note.first, style = Type.cardSub, color = note.second, modifier = Modifier.padding(horizontal = gutter, vertical = 12.dp))
@@ -449,7 +453,8 @@ fun ShowScreen(app: AppState, sid: String) {
 
 /** What there is to say about where a show's episodes come from, if anything. */
 @Composable
-internal fun showNote(show: Show, error: String?): Pair<String, Color>? = when {
+internal fun showNote(show: Show, error: String?, held: String): Pair<String, Color>? = when {
+    show.status == "pending" -> if (held.isBlank()) null else tr(held) to look.text2
     error != null -> tr("Couldn’t load episodes. $error") to MaterialTheme.colorScheme.error
     show.status == "missing" -> tr("Afterhours couldn’t find this show’s feed in Apple’s directory or on its website. Use Change source to point it at one.") to look.text2
     show.source == "web" -> tr("No working RSS feed, so these episodes come from the show’s website.") to look.text2

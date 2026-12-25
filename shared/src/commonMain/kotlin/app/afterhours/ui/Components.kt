@@ -105,6 +105,9 @@ fun Artwork(url: String, title: String, modifier: Modifier = Modifier, corner: D
     val shape = remember(corner) { RoundedCornerShape(corner) }
     val picture = url.isNotBlank() && design == null
     var here by remember(url, picture) { mutableIntStateOf(0) }           // the picture: 0 not yet, 1 fading in, 2 covering what's drawn below
+    var turn by remember(url) { mutableIntStateOf(0) }
+    var failed by remember(url, turn) { mutableStateOf(false) }
+    if (failed) LaunchedEffect(Unit) { reconnected(); turn++ }             // it's asked for again when the connection is back
     if (here == 1) LaunchedEffect(url) { delay(280); here = 2 }
     val edge = if (LocalTouch.current && corner > 0.dp) look.sep else Color.Transparent
     val base = if (shadow) modifier.shadow(10.dp, shape, clip = false, ambientColor = ArtShadow, spotColor = ArtShadow) else modifier
@@ -137,8 +140,10 @@ fun Artwork(url: String, title: String, modifier: Modifier = Modifier, corner: D
             val ctx = LocalPlatformContext.current
             val px = with(LocalDensity.current) { 80.dp.roundToPx() }.coerceAtLeast(160)
             val request = remember(ctx, url, small, px) { ImageRequest.Builder(ctx).data(url).crossfade(260).apply { if (small) size(px) }.build() }
-            AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                onSuccess = { here = if (it.result.dataSource == DataSource.MEMORY_CACHE) 2 else 1 }, onError = { onLost() })
+            key(turn) {
+                AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                    onSuccess = { here = if (it.result.dataSource == DataSource.MEMORY_CACHE) 2 else 1 }, onError = { failed = true; onLost() })
+            }
         }
     }
 }
@@ -147,6 +152,7 @@ fun Artwork(url: String, title: String, modifier: Modifier = Modifier, corner: D
 @Composable
 fun EpisodeArt(ep: Episode, show: Show?, modifier: Modifier = Modifier, corner: Dp = 10.dp, shadow: Boolean = !LocalTouch.current, small: Boolean = false, name: String = show?.name ?: ep.title) {
     var lost by remember(ep.image) { mutableStateOf(false) }
+    if (lost) LaunchedEffect(Unit) { reconnected(); lost = false }
     val own = ep.image.isNotBlank() && !lost
     Artwork(if (own) ep.image else show?.art.orEmpty(), name, modifier, corner, shadow, small, style = if (own) "" else show?.coverStyle.orEmpty(), onLost = { lost = true })
 }

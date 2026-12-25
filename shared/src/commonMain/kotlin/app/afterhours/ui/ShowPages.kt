@@ -68,7 +68,7 @@ private fun Shortened(text: String, middle: Boolean) {
 
 /** A show on the shelf: its cover and what it's about, then its episodes. Pulling the page down looks for new ones. */
 @Composable
-internal fun TouchShowPage(app: AppState, show: Show, list: List<Episode>, loading: Boolean, error: String?) {
+internal fun TouchShowPage(app: AppState, show: Show, list: List<Episode>, loading: Boolean, note: Pair<String, Color>?) {
     val settings by app.library.settings.collectAsState()
     val scope = rememberCoroutineScope()
     var more by remember { mutableStateOf(false) }
@@ -76,8 +76,7 @@ internal fun TouchShowPage(app: AppState, show: Show, list: List<Episode>, loadi
     val address = site.ifBlank { show.feedUrl }
     val category = remember(show.preset) { Catalog.data.presets.firstOrNull { it.key == show.preset }?.cat?.let { c -> Catalog.data.categories.firstOrNull { it.id == c }?.label } }
     val newest = if (settings.sort == "oldest") list.lastOrNull() else list.firstOrNull()
-    val note = showNote(show, error)
-    val refresh: suspend () -> Unit = { app.library.refreshNow(show.sid)?.let { app.say(tr(it)) } }
+    val refresh: suspend () -> Unit = { if (show.status != "ready") app.library.retryMissing() else app.library.refreshNow(show.sid)?.let { app.say(tr(it)) } }
     PageTop(show.name, hero = true) {
         if (app.platform.canShare && address.startsWith("http")) BarButton(WebIcons.Share, tr("Share")) { app.platform.share("${show.name}\n$address") }
         Box {

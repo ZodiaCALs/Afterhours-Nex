@@ -9,9 +9,11 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import app.afterhours.core.*
 import coil3.ImageLoader
@@ -34,6 +36,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+
+/** How often the connection has come back since the app opened. */
+private var reconnects by mutableIntStateOf(0)
+/** Waits until the connection comes back. */
+internal suspend fun reconnected() { val before = reconnects; snapshotFlow { reconnects }.first { it != before } }
 
 /**
  * What the whole app shares, however many windows it has open and however often they come and go: the shelf, the player,
@@ -74,19 +81,23 @@ class AppCore(val platform: Platform) {
     /** A window opened, or came back: finish finding the poster shows, and look for new episodes and releases that are due. */
     fun wake() { work.launch { library.ready.first { it }; library.startSetup(); checkUpdates(force = false) } }
 
+    /** The connection is back, or better than it was: what was waiting for it goes on. */
+    fun online() { reconnects++; wake() }
+
     // ---- updates: a new release on GitHub ----
     private val _update = MutableStateFlow<Release?>(null)
     val update: StateFlow<Release?> = _update
     var updateNote by mutableStateOf("")
+    @Volatile private var checking: Job? = null
 
     /** Looks for a newer release, at most about once a day unless [force]d. */
     fun checkUpdates(force: Boolean) {
         val s = library.settings.value
-        if (!force && (!s.checkUpdates || Clock.now() - s.lastUpdateCheck < 20 * 3_600_000L)) return
+        if (!force && (!s.checkUpdates || Clock.now() - s.lastUpdateCheck < 20 * 3_600_000L || checking?.isActive == true)) return
         val repo = s.updateRepo.ifBlank { AppInfo.REPO }
         if (repo.isBlank()) { if (force) updateNote = "Add the GitHub repository AfterhoursNex is released from."; return }
         updateNote = if (force) "Checking…" else ""
-        work.launch {
+        checking = work.launch {
             try {
                 val r = Updates.latest(repo, platform.name)
                 library.updateSettings { it.copy(lastUpdateCheck = Clock.now()) }

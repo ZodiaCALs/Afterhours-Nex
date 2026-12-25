@@ -28,6 +28,7 @@ internal val STRINGS: Map<String, Pair<String, String>> = hashMapOf(
     "AfterhoursNex on GitHub" to ("GitHub 上的 AfterhoursNex" to "GitHub の AfterhoursNex"),
     "Appearance" to ("外观" to "外観"),
     "Apple doesn’t list a public feed for that show." to ("Apple 没有列出这档节目的公开订阅源。" to "Apple はこの番組の公開フィードを掲載していません。"),
+    "There’s no connection at the moment. This carries on by itself as soon as there is." to ("目前没有网络连接。恢复连接后会自动继续。" to "現在、接続がありません。つながり次第、自動的に続けます。"),
     "Apple’s directory asked for a short pause. Carrying on in a moment…" to ("Apple 目录要求稍作停顿，马上继续…" to "Apple のディレクトリから少し待つよう求められました。まもなく再開します…"),
     "Apple’s podcast directory asked Afterhours to slow down. Try again in a minute." to ("Apple 播客目录要求 Afterhours 放慢速度。请过一分钟再试。" to "Apple のポッドキャストディレクトリから、アクセスを控えるよう求められました。1分ほど待ってからお試しください。"),
     "Apple’s podcast directory, or any feed or website." to ("搜索 Apple 播客目录，或任何订阅源和网站。" to "Apple のポッドキャストディレクトリや、フィード・ウェブサイトから探せます。"),

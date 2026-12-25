@@ -48,7 +48,10 @@ object Crawler {
             }
             for (e in more.filterNotNull()) if (seen.add(e.url)) episodes.add(e)
         }
-        if (episodes.isEmpty()) throw FetchException("Afterhours couldn’t find a feed or any episodes on that page.")
+        if (episodes.isEmpty()) {
+            Net.fetch(base, 4 shl 20)                    // did the connection go meanwhile? Then that's what there is to say
+            throw FetchException("Afterhours couldn’t find a feed or any episodes on that page.")
+        }
         return Crawled("web", "", base, siteTitle, image, description, episodes.take(200))
     }
 

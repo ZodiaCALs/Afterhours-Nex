@@ -46,7 +46,7 @@ object Net {
         if (r.status.value >= 400) throw FetchException("The site answered with an error (${r.status.value}).")
         val length = r.headers[HttpHeaders.ContentLength]?.toLongOrNull()
         if (length != null && length > maxBytes) throw FetchException("That file is too large to load.")
-        val bytes: ByteArray = try { r.body() } catch (e: CancellationException) { throw e } catch (e: Exception) { throw FetchException("The site stopped answering partway through.") }
+        val bytes: ByteArray = try { r.body() } catch (e: CancellationException) { throw e } catch (e: Exception) { throw NoAnswer("The site stopped answering partway through.") }
         return Fetched(if (bytes.size > maxBytes) bytes.copyOf(maxBytes) else bytes, r.headers[HttpHeaders.ContentType].orEmpty(), r.call.request.url.toString(),
             r.headers[HttpHeaders.ETag].orEmpty(), r.headers[HttpHeaders.LastModified].orEmpty())
     }
@@ -62,9 +62,9 @@ object Net {
     } catch (e: CancellationException) {
         throw e
     } catch (e: HttpRequestTimeoutException) {
-        throw FetchException("The site took too long to answer.")
+        throw NoAnswer("The site took too long to answer.")
     } catch (e: Exception) {
-        throw FetchException("Couldn’t reach the site. Check the connection, then try again.")
+        throw NoAnswer("Couldn’t reach the site. Check the connection, then try again.")
     }
 
     private val XML_CHARSET = Regex("<\\?xml[^>]*encoding=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)

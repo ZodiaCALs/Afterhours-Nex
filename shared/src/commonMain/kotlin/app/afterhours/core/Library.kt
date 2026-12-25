@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -190,63 +191,94 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
     private fun findLatest(limit: Int = 24): List<Episode> = _episodes.value.values.flatMap { it.take(4) }.sortedByDescending { it.date }.take(limit)
 
     // ---- first launch: find the 30 poster shows ----
+    private fun unfound(): List<Pair<Show, Pick>> = _shows.value.mapNotNull { s -> if (s.status != "pending") null else s.preset?.let { Catalog.pick(it) }?.let { s to it } }
+    private fun SetupState.counted(): SetupState = _shows.value.filter { it.preset != null }.let { all -> copy(total = all.size, done = all.count { it.status != "pending" }) }
+    /** Sent when a window comes back, or the connection does: a search that's waiting for one goes on at once. */
+    private val nudge = Channel<Unit>(Channel.CONFLATED)
+
     fun startSetup() {
-        if (!_ready.value || _setup.value.running) return
-        val pending = _shows.value.filter { it.status == "pending" }
+        if (!_ready.value) return
         refreshAll()   // the shows already found get fresh episodes straight away, unless they were just looked at
-        if (pending.isEmpty()) return
-        val presets = _shows.value.count { it.preset != null }
-        _setup.value = SetupState(total = presets, done = presets - pending.size, running = true)
+        if (unfound().isEmpty()) return
+        if (_setup.getAndUpdate { if (it.running) it else SetupState(running = true).counted() }.running) { nudge.trySend(Unit); return }
         scope.launch {
-            for (s in pending) {
-                val pick = s.preset?.let { Catalog.pick(it) } ?: continue
-                fun awaited() = show(s.sid)?.status == "pending"         // it may have been removed since, or come in with a list of shows
-                val found = if (!awaited()) null else try { resolve(s, pick) } catch (e: CancellationException) { throw e } catch (e: Exception) { s.copy(status = "missing") }
-                if (found != null && awaited()) {
+            val unanswered = HashSet<String>()                           // these get another turn once the others have had theirs
+            var pause = 5_000L
+            while (true) {
+                val left = unfound()                                     // some may have been removed since, or have come in with a list of shows
+                if (left.all { (s, _) -> s.sid in unanswered }) unanswered.clear()
+                val (s, pick) = left.firstOrNull { (s, _) -> s.sid !in unanswered } ?: break
+                val found = try { find(s, pick) } catch (e: CancellationException) { throw e } catch (e: Exception) { s.copy(status = "missing") }
+                if (found == null) {
+                    unanswered += s.sid
+                    _setup.update { it.copy(note = "There’s no connection at the moment. This carries on by itself as soon as there is.") }
+                    pause = if (withTimeoutOrNull(pause) { nudge.receive() } != null) 5_000L else minOf(pause * 2, 40_000L)
+                    continue
+                }
+                pause = 5_000L
+                if (show(s.sid)?.status == "pending") {
                     if (has(found.feedUrl)) takeOff(s) else alter(s.sid) { found.copy(alias = it.alias, pinned = it.pinned, group = it.group, cover = it.cover, coverStyle = it.coverStyle) }
                     if (found.status == "ready" && found.source == "rss") launch { refreshNow(found.sid) }
                 }
-                _setup.update { it.copy(done = it.done + 1, note = "") }
+                _setup.update { it.counted().copy(note = "") }
             }
             _setup.update { it.copy(running = false) }
+            if (unfound().isNotEmpty()) startSetup()                     // one was asked for again just now
         }
     }
 
-    private suspend fun appleSearch(term: String, country: String): List<AppleShow> = try {
+    /** Looks for a show. Null when neither it nor anything else answers, as when the tablet is offline, or Android has cut off an app that's out of sight. */
+    private suspend fun find(show: Show, pick: Pick): Show? =
+        resolve(show, pick) ?: if (!connected()) null else resolve(show, pick) ?: show.copy(status = "missing")
+
+    /** Whether there's a connection, going by the feeds of shows that have been found already. */
+    private suspend fun connected(): Boolean =
+        _shows.value.filter { it.status == "ready" && it.source == "rss" && it.feedUrl.startsWith("http") }.shuffled().take(2).any { s ->
+            try { Net.fetch(s.feedUrl, etag = marks.value[s.sid]?.etag.orEmpty(), modified = marks.value[s.sid]?.modified.orEmpty()); true } catch (e: NoAnswer) { false } catch (e: FetchException) { true }
+        }
+
+    /** What Apple's directory has for [term]; null when it doesn't answer. */
+    private suspend fun appleSearch(term: String, country: String): List<AppleShow>? = try {
         Apple.search(term, country, 10)
+    } catch (e: NoAnswer) {
+        null
     } catch (e: FetchException) {
         if ("slow down" !in e.message.orEmpty()) emptyList() else {
             _setup.update { it.copy(note = "Apple’s directory asked for a short pause. Carrying on in a moment…") }
             delay(20_000)
-            try { Apple.search(term, country, 10) } catch (e2: FetchException) { emptyList() }
+            try { Apple.search(term, country, 10) } catch (e2: NoAnswer) { null } catch (e2: FetchException) { emptyList() }
         }
     }
 
-    private suspend fun resolve(show: Show, pick: Pick): Show {
+    /** Finds a show in Apple's directory, or on its website. Null when it's in neither as far as they answered, and one of them didn't. */
+    private suspend fun resolve(show: Show, pick: Pick): Show? {
         val artist = pick.artist.ifBlank { pick.author }
+        var silent = false
         for (country in pick.countries.ifEmpty { listOf("us") }) {
-            val best = appleSearch(pick.term.ifBlank { pick.title }, country)
-                .filter { related(it.title, pick.title) }
+            val listed = appleSearch(pick.term.ifBlank { pick.title }, country)
+            if (listed == null) { silent = true; break }
+            val best = listed.filter { related(it.title, pick.title) }
                 .maxByOrNull { (if (artist.isNotBlank() && related(it.artist, artist)) 2 else 0) + (if (it.title.equals(pick.title, true)) 1 else 0) }
             if (best != null) return show.copy(feedUrl = best.feedUrl, image = best.artwork, author = show.author.ifBlank { best.artist }, status = "ready")
         }
-        if (pick.site.isNotBlank()) {
+        if (pick.site.isNotBlank()) try {
             val c = Crawler.crawl(pick.site, pick.title, show.sid)
             if (c.source == "rss") return show.copy(feedUrl = c.feedUrl, image = show.image.ifBlank { c.image }, status = "ready")
             setEpisodes(show.sid, c.episodes)
             return show.copy(source = "web", pageUrl = c.pageUrl, image = c.image, description = c.description, status = "ready")
-        }
-        return show.copy(status = "missing")
+        } catch (e: NoAnswer) { silent = true } catch (e: FetchException) { /* there's nothing on it */ }
+        return if (silent) null else show.copy(status = "missing")
     }
 
     /** Look again for the poster shows that couldn't be found. */
     fun retryMissing(): Int {
-        val missing = _shows.value.filter { it.status == "missing" && it.preset != null }
-        if (missing.isEmpty()) return 0
-        _shows.update { list -> list.map { if (it.status == "missing" && it.preset != null) it.copy(status = "pending") else it } }
-        saveShows()
+        val missing = _shows.value.count { it.status == "missing" && it.preset != null }
+        if (missing > 0) {
+            _shows.update { list -> list.map { if (it.status == "missing" && it.preset != null) it.copy(status = "pending") else it } }
+            saveShows()
+        }
         startSetup()
-        return missing.size
+        return missing
     }
 
     // ---- keeping episodes up to date ----
@@ -288,7 +320,7 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
                     val c = Crawler.crawl(site, show.title, sid)   // the feed failed: look on the show's website
                     when {
                         c.source == "rss" && c.feedUrl != show.feedUrl -> { alter(sid) { it.copy(feedUrl = c.feedUrl) }; readFeed(sid) }
-                        c.source == "web" -> { alter(sid) { it.copy(source = "web", pageUrl = c.pageUrl) }; setEpisodes(sid, c.episodes) }
+                        c.source == "web" && (e !is NoAnswer || _episodes.value[sid].isNullOrEmpty()) -> { alter(sid) { it.copy(source = "web", pageUrl = c.pageUrl) }; setEpisodes(sid, c.episodes) }
                         else -> throw e
                     }
                 }

@@ -94,7 +94,9 @@ data class FeedInfo(
     val episodes: List<Episode>,
 )
 
-class FetchException(message: String) : Exception(message)
+open class FetchException(message: String) : Exception(message)
+/** Nothing answered at all. That's the connection, or a site that has gone: it says nothing about what was asked for. */
+class NoAnswer(message: String) : FetchException(message)
 
 object AppInfo {
     const val NAME = "AfterhoursNex"

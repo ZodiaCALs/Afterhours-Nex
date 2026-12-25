@@ -49,7 +49,7 @@ fun PreviewScreen(app: AppState, p: Screen.Preview) {
             if (info == null) error = why else app.say(why)
         }
     }
-    LaunchedEffect(p) { load() }
+    LaunchedEffect(p) { load(); while (info == null) { reconnected(); if (info == null) load() } }
     val onShelf = shows.firstOrNull { (feedUrl.isNotBlank() && it.feedUrl == feedUrl) || it.title.equals(p.title, ignoreCase = true) }
     val title = info?.title?.ifBlank { null } ?: p.title
     val image = info?.image?.ifBlank { null } ?: p.image
@@ -131,7 +131,7 @@ fun RadioScreen(app: AppState) {
             if (current()) { if (stations.isNullOrEmpty()) error = why else app.say(why) }
         }
     }
-    LaunchedEffect(code, term) { stations = null; error = null; load() }
+    LaunchedEffect(code, term) { stations = null; error = null; load(); while (stations == null) { reconnected(); if (stations == null) load() } }
     val touch = LocalTouch.current
     val two = twoAbreast
     PageTop(tr("Radio"))

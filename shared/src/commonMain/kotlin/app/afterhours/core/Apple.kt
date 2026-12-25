@@ -30,12 +30,13 @@ object Apple {
     suspend fun lookup(id: Long, country: String = "us"): AppleShow? = call("/lookup?id=$id&country=$country").firstOrNull()
 
     private suspend fun call(path: String): List<AppleShow> = lock.withLock {
-        cache[path]?.let { return@withLock it }
+        val url = base + path
+        cache[url]?.let { return@withLock it }
         val wait = intervalMs - (Clock.now() - last)
         if (wait > 0) delay(wait)
         try {
-            val list = withContext(Dispatchers.Default) { parse(Net.fetch(base + path, 4 shl 20).text) }
-            cache[path] = list
+            val list = withContext(Dispatchers.Default) { parse(Net.fetch(url, 4 shl 20).text) }
+            cache[url] = list
             list
         } catch (e: FetchException) {
             val m = e.message.orEmpty()

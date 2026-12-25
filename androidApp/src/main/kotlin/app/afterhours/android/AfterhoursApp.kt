@@ -3,7 +3,12 @@ package app.afterhours.android
 import android.app.Application
 import android.app.UiModeManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.createFontFamilyResolver
@@ -36,13 +41,15 @@ class AfterhoursApp : Application() {
     }
 
     private var shown = 0                            // how many windows can be seen
+    private val connection by lazy { Connection(getSystemService(ConnectivityManager::class.java)) { core.online() } }
 
-    fun windowShown() { if (++shown == 1) platform.player.watched = true }
+    fun windowShown() { if (++shown == 1) { platform.player.watched = true; connection.follow() } }
 
     /** Once the last window is out of sight, Android may close the app at any moment, so what's still to be saved is saved now. */
     fun windowHidden() {
         if (--shown > 0) return
         platform.player.watched = false
+        connection.leave()
         core.library.saveProgress()
         core.work.launch { platform.saveNow() }
     }
@@ -64,3 +71,25 @@ class AfterhoursApp : Application() {
 }
 
 val Context.afterhours: AfterhoursApp get() = applicationContext as AfterhoursApp
+
+/** Says when the connection gets [better]: when there is one again, when it leads somewhere, or when Android lets the app have it again. */
+private class Connection(private val networks: ConnectivityManager, private val better: () -> Unit) : ConnectivityManager.NetworkCallback() {
+    private var level = 0                            // 0 when there's none, 1 when there is, 2 when it leads somewhere
+    private var works = false
+    private var cut = false                          // Android 15 and later keep apps that are out of sight from it
+
+    fun follow() {
+        val now = networks.activeNetwork
+        works = networks.getNetworkCapabilities(now)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        cut = now == null
+        level = if (cut) 0 else if (works) 2 else 1
+        try { networks.registerDefaultNetworkCallback(this, Handler(Looper.getMainLooper())) } catch (e: RuntimeException) { /* a few tablets refuse: then it's when a window opens again */ }
+    }
+    fun leave() { try { networks.unregisterNetworkCallback(this) } catch (e: RuntimeException) { /* it wasn't listening */ } }
+
+    private fun look() { val was = level; level = if (cut) 0 else if (works) 2 else 1; if (level > was) better() }
+    override fun onAvailable(network: Network) { cut = false }                      // what it can do follows at once
+    override fun onCapabilitiesChanged(network: Network, can: NetworkCapabilities) { works = can.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED); look() }
+    override fun onBlockedStatusChanged(network: Network, blocked: Boolean) { cut = blocked; look() }
+    override fun onLost(network: Network) { level = 0 }
+}

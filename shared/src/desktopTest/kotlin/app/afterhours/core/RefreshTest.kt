@@ -8,12 +8,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.net.InetSocketAddress
+import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -38,10 +41,17 @@ class RefreshTest {
     private val asked = CopyOnWriteArrayList<String>()          // the If-None-Match of each request
     @Volatile private var items = 2
     @Volatile private var tags = true
+    @Volatile private var connected = true
+    @Volatile private var listed = setOf<String>()               // the shows Apple's directory has…
+    @Volatile private var silentOn = setOf<String>()             // …and those it never answers about
+    @Volatile private var lastAnswer = "nothing"                 // the connection goes after the answer about this one
+    private val looked = CopyOnWriteArrayList<String>()          // what it has been asked for
+    @Volatile private var mood = ""
     private val called = Semaphore(0)                            // the slow feed has been asked for
     private val answer = Semaphore(0)                            // and may answer
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/feed.xml") { x ->
+            if (!connected) { x.close(); return@createContext }
             asked.add(x.requestHeaders.getFirst("If-None-Match").orEmpty())
             val tag = "\"v$items\""
             if (tags) x.responseHeaders.add("ETag", tag)
@@ -57,6 +67,26 @@ class RefreshTest {
             called.release()
             answer.acquire()
             val body = "<rss><channel><title>Slow</title><description>It takes its time.</description><item><title>No. 1</title><guid>g1</guid><enclosure url=\"/1.mp3\" type=\"audio/mpeg\"/></item></channel></rss>".encodeToByteArray()
+            x.sendResponseHeaders(200, body.size.toLong()); x.responseBody.use { it.write(body) }
+        }
+        createContext("/search") { x ->                         // Apple's directory, which hangs up without a word when there's no connection
+            val words = URLDecoder.decode(x.requestURI.rawQuery.substringAfter("term="), "UTF-8")
+            looked.add(words)
+            if (!connected || silentOn.any { it in words }) { x.close(); return@createContext }
+            val found = listed.firstOrNull { it in words }?.let { """{"collectionId":1,"collectionName":"$it","artistName":"","feedUrl":"http://127.0.0.1:${address.port}/feed.xml?${it.length}"}""" }.orEmpty()
+            val body = """{"results":[$found]}""".encodeToByteArray()
+            if (lastAnswer in words) connected = false
+            x.sendResponseHeaders(200, body.size.toLong()); x.responseBody.use { it.write(body) }
+        }
+        createContext("/moody.xml") { x ->                      // a feed that has bad days
+            when (mood) {
+                "silent" -> x.close()
+                "gone" -> { x.sendResponseHeaders(404, -1); x.close() }
+                else -> { val body = "<rss><channel><title>Moody</title><item><title>No. 1</title><guid>g1</guid><enclosure url=\"/1.mp3\" type=\"audio/mpeg\"/></item></channel></rss>".encodeToByteArray(); x.sendResponseHeaders(200, body.size.toLong()); x.responseBody.use { it.write(body) } }
+            }
+        }
+        createContext("/player") { x ->                         // a page with something to play on it, and no feed
+            val body = "<html><head><title>Moody</title></head><body><audio src=\"/from-the-page.mp3\"></audio></body></html>".encodeToByteArray()
             x.sendResponseHeaders(200, body.size.toLong()); x.responseBody.use { it.write(body) }
         }
         createContext("/") { x ->                               // pages with nothing to hear on them, one of which links to a feed
@@ -77,6 +107,82 @@ class RefreshTest {
     private fun shelf(vararg shows: Show) = Disk().apply {
         write("removed.json", json.encodeToString(ListSerializer(String.serializer()), Catalog.data.presets.map { it.key }))
         write("shows.json", json.encodeToString(ListSerializer(Show.serializer()), shows.toList()))
+    }
+
+    /** A tablet the app has just been installed on, with only these poster shows to find, and a directory of our own to find them in. */
+    private suspend fun justInstalled(vararg shows: String): Library {
+        Apple.base = site; Apple.intervalMs = 0
+        val disk = Disk()
+        disk.write("removed.json", json.encodeToString(ListSerializer(String.serializer()), Catalog.data.presets.map { it.key } - shows.toSet()))
+        return Library(disk, scope).also { it.load() }
+    }
+    private fun Library.states() = shows.value.associate { it.title to it.status }
+    private suspend fun <T> soon(wait: suspend () -> T): T = withTimeout(20_000) { wait() }
+    private val personal = "Take It Personal"
+    private val composer = "Composer of the Week"
+    @AfterTest fun appleAgain() { Apple.base = "https://itunes.apple.com"; Apple.intervalMs = 3100 }
+
+    @Test fun waitsForAConnectionToFindThePosterShows() = runBlocking {
+        connected = false; listed = setOf(personal, composer)
+        val lib = justInstalled("takeitpersonal", "composer")
+        lib.startSetup()
+        soon { lib.setup.first { it.note.isNotEmpty() } }
+        lib.startSetup()                                         // the window is opened again, and there's still no connection
+        soon { while (looked.toSet().size < 2) delay(20) }
+        delay(200)
+        assertEquals(mapOf(personal to "pending", composer to "pending"), lib.states(), "a show that couldn't be asked about hasn't been missed")
+        assertEquals(listOf(true, 2, 0), lib.setup.value.let { listOf(it.running, it.total, it.done) })
+        connected = true
+        lib.startSetup()
+        val end = soon { lib.setup.first { !it.running } }
+        assertEquals(mapOf(personal to "ready", composer to "ready"), lib.states())
+        assertEquals(listOf<Any>(2, 2, ""), listOf(end.total, end.done, end.note))
+    }
+
+    @Test fun carriesOnWhereTheConnectionWasLost() = runBlocking {
+        listed = setOf(personal, composer); lastAnswer = personal
+        val lib = justInstalled("takeitpersonal", "composer")
+        lib.startSetup()
+        soon { lib.setup.first { it.note.isNotEmpty() } }
+        assertEquals(mapOf(personal to "ready", composer to "pending"), lib.states(), "neither it nor the show that was found answers, so it's the connection")
+        assertEquals(1, lib.setup.value.done)
+        lastAnswer = "nothing"; connected = true
+        lib.startSetup()
+        soon { lib.setup.first { !it.running } }
+        assertEquals(mapOf(personal to "ready", composer to "ready"), lib.states())
+    }
+
+    @Test fun saysWhichShowsAreNotThere() = runBlocking {
+        listed = setOf(personal)
+        val lib = justInstalled("takeitpersonal", "composer")
+        lib.startSetup()
+        soon { lib.setup.first { !it.running && it.total > 0 } }
+        assertEquals(mapOf(personal to "ready", composer to "missing"), lib.states(), "the directory answered, and doesn't have it")
+    }
+
+    @Test fun aShowThatNeverAnswersDoesNotKeepTheOthers() = runBlocking {
+        listed = setOf(personal, composer); silentOn = setOf(personal)
+        val lib = justInstalled("takeitpersonal", "composer")
+        lib.startSetup()
+        soon { lib.setup.first { !it.running && it.total > 0 } }
+        assertEquals(mapOf(personal to "missing", composer to "ready"), lib.states(), "the others answer, so it isn't the connection")
+        silentOn = emptySet()
+        assertEquals(1, lib.retryMissing())
+        soon { lib.shows.first { l -> l.all { it.status == "ready" } } }
+        soon { lib.setup.first { !it.running } }
+        Unit
+    }
+
+    @Test fun keepsAFeedThatDoesNotAnswerToday() = runBlocking {
+        val lib = Library(shelf(Show(sid = "s", title = "Moody", feedUrl = "$site/moody.xml", link = "$site/player")), scope)
+        lib.load()
+        assertNull(lib.refreshNow("s"))
+        mood = "silent"
+        assertEquals("Couldn’t reach the site. Check the connection, then try again.", lib.refreshNow("s"))
+        assertEquals(listOf("rss", "No. 1"), listOf(lib.show("s")!!.source, lib.sorted("s").single().title), "a lost connection is no reason to give up its feed")
+        mood = "gone"
+        assertNull(lib.refreshNow("s"))
+        assertEquals("web", lib.show("s")!!.source, "a feed that isn't there any more is another matter")
     }
 
     @Test fun asksOnlyForWhatIsNew() = runBlocking {
