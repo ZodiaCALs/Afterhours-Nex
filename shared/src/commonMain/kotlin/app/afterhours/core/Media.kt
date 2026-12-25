@@ -1,6 +1,7 @@
 package app.afterhours.core
 
 import io.ktor.http.encodeURLParameter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -71,6 +72,7 @@ object Radio {
                 }
                 cache[key] = list
                 return list
+            } catch (e: CancellationException) { throw e        // another region was chosen meanwhile
             } catch (e: Exception) { last = e }
         }
         throw FetchException(last?.message ?: "The radio directory didn’t answer.")
@@ -127,7 +129,7 @@ object Topics {
 object Peek {
     suspend fun feed(url: String): FeedInfo = withContext(Dispatchers.Default) {
         val sid = stableId("p-", url)
-        if (Video.handles(url)) return@withContext Video.bridge!!.feed(url, sid)
+        if (Video.handles(url)) return@withContext Video.bridge!!.feed(url, sid).let { it.copy(episodes = it.episodes.distinctBy { v -> v.id }) }
         val address = Links.appleId(url)?.let { id -> (Apple.lookup(id) ?: throw FetchException("Apple doesn’t list a public feed for that show.")).feedUrl } ?: url
         val f = Net.fetch(address)
         val info = if (Feeds.looksLikeFeed(f.text)) Feeds.parse(f.text, sid, f.finalUrl) else website(address, sid)

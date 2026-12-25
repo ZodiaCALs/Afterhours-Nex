@@ -1,10 +1,14 @@
 package app.afterhours.core
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -12,6 +16,8 @@ import kotlinx.serialization.json.Json
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -32,6 +38,8 @@ class RefreshTest {
     private val asked = CopyOnWriteArrayList<String>()          // the If-None-Match of each request
     @Volatile private var items = 2
     @Volatile private var tags = true
+    private val called = Semaphore(0)                            // the slow feed has been asked for
+    private val answer = Semaphore(0)                            // and may answer
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/feed.xml") { x ->
             asked.add(x.requestHeaders.getFirst("If-None-Match").orEmpty())
@@ -45,18 +53,31 @@ class RefreshTest {
             }.encodeToByteArray()
             x.sendResponseHeaders(200, body.size.toLong()); x.responseBody.use { it.write(body) }
         }
+        createContext("/slow.xml") { x ->
+            called.release()
+            answer.acquire()
+            val body = "<rss><channel><title>Slow</title><description>It takes its time.</description><item><title>No. 1</title><guid>g1</guid><enclosure url=\"/1.mp3\" type=\"audio/mpeg\"/></item></channel></rss>".encodeToByteArray()
+            x.sendResponseHeaders(200, body.size.toLong()); x.responseBody.use { it.write(body) }
+        }
+        executor = Executors.newCachedThreadPool()
         start()
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     @AfterTest fun stop() { scope.cancel(); server.stop(0) }
 
+    private val site get() = "http://127.0.0.1:${server.address.port}"
+    private val json = Json { encodeDefaults = true }
+
+    /** A disk with these shows on it, and without the poster shows. */
+    private fun shelf(vararg shows: Show) = Disk().apply {
+        write("removed.json", json.encodeToString(ListSerializer(String.serializer()), Catalog.data.presets.map { it.key }))
+        write("shows.json", json.encodeToString(ListSerializer(Show.serializer()), shows.toList()))
+    }
+
     @Test fun asksOnlyForWhatIsNew() = runBlocking {
         var time = 1_750_000_000_000L
         Clock.now = { time }
-        val disk = Disk()
-        val json = Json { encodeDefaults = true }
-        disk.write("removed.json", json.encodeToString(ListSerializer(String.serializer()), Catalog.data.presets.map { it.key }))
-        disk.write("shows.json", json.encodeToString(ListSerializer(Show.serializer()), listOf(Show(sid = "s", title = "Local", feedUrl = "http://127.0.0.1:${server.address.port}/feed.xml"))))
+        val disk = shelf(Show(sid = "s", title = "Local", feedUrl = "$site/feed.xml"))
 
         val lib = Library(disk, scope)
         lib.load()
@@ -88,5 +109,97 @@ class RefreshTest {
         assertEquals(5, asked.size)
         lib.clearEpisodeCache()
         assertTrue(disk.list("eps-").isEmpty() && disk.read("feeds.json") == null)
+    }
+
+    @Test fun keepsWhatTheListenerDoesMeanwhile() = runBlocking {
+        val lib = Library(shelf(Show(sid = "s", title = "Slow", feedUrl = "$site/slow.xml")), scope)
+        lib.load()
+        val looking = async(Dispatchers.Default) { lib.refreshNow("s") }
+        called.acquire()
+        lib.setPinned("s", true); lib.rename("s", "Mine"); lib.setGroup("s", "Evenings"); lib.setCoverStyle("s", "g=1")
+        answer.release()
+        assertNull(looking.await())
+        val s = lib.show("s")!!
+        assertEquals("It takes its time.", s.description, "what the feed says is taken in")
+        assertEquals(listOf(true, "Mine", "Evenings", "g=1"), listOf(s.pinned, s.alias, s.group, s.coverStyle), "and the show stays as it was arranged meanwhile")
+    }
+
+    @Test fun leavesNothingOfAShowRemovedMeanwhile() = runBlocking {
+        val disk = shelf(Show(sid = "s", title = "Slow", feedUrl = "$site/slow.xml"))
+        val lib = Library(disk, scope)
+        lib.load()
+        val looking = async(Dispatchers.Default) { lib.refreshNow("s") }
+        called.acquire()
+        lib.remove("s")
+        answer.release()
+        looking.await()
+        assertTrue(lib.shows.value.isEmpty() && lib.episodes.value.isEmpty(), "its episodes don't come back without it")
+        assertTrue(disk.list("eps-").isEmpty())
+    }
+
+    @Test fun followsANewSourceGivenMeanwhile() = runBlocking {
+        val lib = Library(shelf(Show(sid = "s", title = "Slow", feedUrl = "$site/slow.xml")), scope)
+        lib.load()
+        val looking = async(Dispatchers.Default) { lib.refreshNow("s") }
+        called.acquire()
+        val changing = async(Dispatchers.Default) { lib.changeSource("s", "$site/feed.xml") }
+        lib.shows.first { it.single().feedUrl == "$site/feed.xml" }
+        answer.release()
+        assertNull(looking.await())
+        assertNull(changing.await())
+        assertEquals("$site/feed.xml", lib.show("s")?.feedUrl)
+        assertEquals(listOf("No. 2", "No. 1"), lib.sorted("s").map { it.title }, "the episodes are the new source's")
+    }
+
+    @Test fun clearsOnlyWhatCanBeDownloadedAgain() = runBlocking {
+        val disk = shelf(Show(sid = "s", title = "Local", feedUrl = "$site/feed.xml"))
+        val lib = Library(disk, scope)
+        lib.load()
+        lib.refreshNow("s")
+        lib.addLocal(listOf(LocalAudio("content://media/7", "Voice memo.m4a", 1000)))
+        lib.clearEpisodeCache()
+        val reopened = Library(disk, scope)
+        reopened.load()
+        assertEquals(listOf("Voice memo"), reopened.sorted("local").map { it.title }, "imported files can't be downloaded again, so their list stays")
+        assertNull(lib.refreshNow("s"))
+        assertTrue("No. 2" in disk.read("eps-s.json").orEmpty(), "the next look at a show saves its list again, even when nothing's new")
+    }
+
+    @Test fun neverHasAShowTwice() = runBlocking {
+        // this show was added from one address, and has moved to another since
+        val old = "$site/old.xml"
+        val moved = Show(sid = stableId("u-", old), title = "Moved", feedUrl = "$site/feed.xml")
+        val disk = shelf(moved, moved)                           // and an earlier version managed to keep it twice
+        val lib = Library(disk, scope)
+        lib.load()
+        assertEquals(1, lib.shows.value.size)
+        assertEquals(moved.sid, lib.addFromApple(AppleShow(1, title = "Moved", artist = "", feedUrl = old, artwork = "", genre = "")).sid)
+        assertEquals(moved.sid, lib.addByLink("$site/feed.xml").sid)
+        assertEquals(0, lib.importOpml("""<opml><body><outline title="Moved" xmlUrl="$old"/><outline title="Moved" xmlUrl="$site/feed.xml"/></body></opml>"""))
+        assertEquals(1, lib.shows.value.size)
+    }
+
+    @Test fun fillsInThePosterShowsFromAnotherList() = runBlocking {
+        val disk = Disk()                                        // just installed: the poster shows are still to be found
+        val lib = Library(disk, scope)
+        lib.load()
+        val before = lib.shows.value
+        val known = before.first()
+        lib.setPinned(known.sid, true)
+        val n = lib.importOpml("""<opml><body><outline title="${known.title.uppercase()}" xmlUrl="$site/feed.xml"/><outline title="${known.title}" xmlUrl="$site/slow.xml"/><outline title="Another" xmlUrl="$site/feed.xml?2"/></body></opml>""")
+        assertEquals(3, n)
+        assertEquals(before.size + 2, lib.shows.value.size, "the poster show isn't there a second time")
+        val s = lib.show(known.sid)!!
+        assertEquals(listOf("ready", "$site/feed.xml", known.title, true), listOf(s.status, s.feedUrl, s.title, s.pinned))
+        assertEquals(listOf("$site/slow.xml", "$site/feed.xml?2"), lib.shows.value.takeLast(2).map { it.feedUrl }, "another feed of the same name is a show of its own")
+        assertEquals("No. 2", lib.episodes.first { !it[known.sid].isNullOrEmpty() }[known.sid]!!.first().title)
+        answer.release()
+    }
+
+    @Test fun aSearchThatIsNoLongerWantedIsNotAFailure() = runBlocking {
+        var ended: Throwable? = null
+        val job = scope.async { coroutineContext[Job]!!.cancel(); try { Radio.stations("XX") } catch (e: Throwable) { ended = e } }
+        job.join()
+        assertTrue(ended is CancellationException, "it ended with $ended")
     }
 }

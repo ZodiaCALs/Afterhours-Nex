@@ -117,16 +117,13 @@ class AppCore(val platform: Platform) {
     /** Everything that can be cleaned, with its size. */
     fun cacheItems(ctx: PlatformContext): List<CacheItem> {
         val st = platform.storage
-        fun stored(id: String, label: String, prefix: String, note: String, everyday: Boolean): CacheItem {
-            val names = st.list(prefix)
-            return CacheItem(id, label, names.sumOf { st.bytes(it) }, names.size, note, everyday)
-        }
+        fun stored(id: String, label: String, names: List<String>, note: String, everyday: Boolean) = CacheItem(id, label, names.sumOf { st.bytes(it) }, names.size, note, everyday)
         val art = runCatching { SingletonImageLoader.get(ctx).diskCache?.size }.getOrNull() ?: 0L
         return listOf(
             CacheItem("art", "Cover art", art, -1, "Downloaded again as you browse.", true),
-            stored("episodes", "Episode lists", "eps-", "Downloaded again from each show’s feed.", true),
-            stored("translations", "Caption translations", "tr-", "Translated again when needed.", true),
-            stored("captions", "Saved captions", "cap-", "Transcripts, your caption files and auto captions, kept so they load instantly.", false),
+            stored("episodes", "Episode lists", library.fetchedLists(), "Downloaded again from each show’s feed.", true),
+            stored("translations", "Caption translations", st.list("tr-"), "Translated again when needed.", true),
+            stored("captions", "Saved captions", st.list("cap-"), "Transcripts, your caption files and auto captions, kept so they load instantly.", false),
         ) + platform.cacheItems()
     }
 

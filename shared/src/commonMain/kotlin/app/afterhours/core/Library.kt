@@ -99,7 +99,7 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         marks.update { now -> marked + now }
         removed = removed + read("removed.json") { json.decodeFromString(stringList, it) }.orEmpty()
         val saved = read("shows.json") { json.decodeFromString(showList, it) }
-        val shows = saved.orEmpty().toMutableList()
+        val shows = saved.orEmpty().distinctBy { it.sid }.toMutableList()
         val have = shows.mapTo(HashSet()) { it.sid }
         for (p in Catalog.data.presets) {   // poster shows not on the shelf yet, unless they were removed
             val sid = "p-" + p.key
@@ -200,10 +200,13 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         scope.launch {
             for (s in pending) {
                 val pick = s.preset?.let { Catalog.pick(it) } ?: continue
-                val found = try { resolve(s, pick) } catch (e: CancellationException) { throw e } catch (e: Exception) { s.copy(status = "missing") }
-                replace(found)
+                fun awaited() = show(s.sid)?.status == "pending"         // it may have been removed since, or come in with a list of shows
+                val found = if (!awaited()) null else try { resolve(s, pick) } catch (e: CancellationException) { throw e } catch (e: Exception) { s.copy(status = "missing") }
+                if (found != null && awaited()) {
+                    if (has(found.feedUrl)) takeOff(s) else alter(s.sid) { found.copy(alias = it.alias, pinned = it.pinned, group = it.group, cover = it.cover, coverStyle = it.coverStyle) }
+                    if (found.status == "ready" && found.source == "rss") launch { refreshNow(found.sid) }
+                }
                 _setup.update { it.copy(done = it.done + 1, note = "") }
-                if (found.status == "ready" && found.source == "rss") launch { refreshNow(found.sid) }
             }
             _setup.update { it.copy(running = false) }
         }
@@ -275,17 +278,17 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
                 setEpisodes(sid, bridge.feed(show.feedUrl, sid).episodes)
             } else if (show.source == "web") {
                 val c = Crawler.crawl(show.pageUrl, show.title, sid)
-                if (c.source == "rss") { replace(show.copy(source = "rss", feedUrl = c.feedUrl)); readFeed(sid) } else setEpisodes(sid, c.episodes)
+                if (c.source == "rss") { alter(sid) { it.copy(source = "rss", feedUrl = c.feedUrl) }; readFeed(sid) } else setEpisodes(sid, c.episodes)
             } else {
                 try {
                     readFeed(sid)
                 } catch (e: FetchException) {
                     val site = show.link.ifBlank { show.preset?.let { Catalog.pick(it)?.site }.orEmpty() }
-                    if (site.isBlank()) throw e
+                    if (site.isBlank() || show(sid)?.feedUrl != show.feedUrl) throw e
                     val c = Crawler.crawl(site, show.title, sid)   // the feed failed: look on the show's website
                     when {
-                        c.source == "rss" && c.feedUrl != show.feedUrl -> { replace(show.copy(feedUrl = c.feedUrl)); readFeed(sid) }
-                        c.source == "web" -> { replace(show.copy(source = "web", pageUrl = c.pageUrl)); setEpisodes(sid, c.episodes) }
+                        c.source == "rss" && c.feedUrl != show.feedUrl -> { alter(sid) { it.copy(feedUrl = c.feedUrl) }; readFeed(sid) }
+                        c.source == "web" -> { alter(sid) { it.copy(source = "web", pageUrl = c.pageUrl) }; setEpisodes(sid, c.episodes) }
                         else -> throw e
                     }
                 }
@@ -308,33 +311,37 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         val show = show(sid) ?: return
         val last = marks.value[sid]?.takeIf { it.url == show.feedUrl && !_episodes.value[sid].isNullOrEmpty() }
         val f = Net.fetch(show.feedUrl, etag = last?.etag.orEmpty(), modified = last?.modified.orEmpty())
+        if (show(sid).let { it?.source != show.source || it.feedUrl != show.feedUrl }) return      // it was removed meanwhile, or given another source
         if (f.unchanged) return
         val hash = f.bytes.contentHashCode()
         val now = FeedMark(show.feedUrl, f.etag, f.modified, hash, Clock.now())
         if (hash == last?.hash) { mark(sid) { now }; return }   // some sites always send the whole feed: at least it needn't be read again
         val info = Feeds.parse(f.text, sid, f.finalUrl)
         if (info.episodes.isEmpty()) throw FetchException("This feed has no playable episodes.")
-        replace(show.copy(title = show.title.ifBlank { info.title }, author = show.author.ifBlank { info.author }, image = show.image.ifBlank { info.image },
-            description = info.description.ifBlank { show.description }, link = show.link.ifBlank { info.link }))
+        alter(sid) { it.copy(title = it.title.ifBlank { info.title }, author = it.author.ifBlank { info.author }, image = it.image.ifBlank { info.image },
+            description = info.description.ifBlank { it.description }, link = it.link.ifBlank { info.link }) }
         setEpisodes(sid, info.episodes)
         mark(sid) { now }
     }
 
     private fun mark(sid: String, change: (FeedMark) -> FeedMark) {
+        if (show(sid) == null) return
         marks.update { it + (sid to change(it[sid] ?: FeedMark())) }
         keep("feeds.json") { json.encodeToString(markMap, marks.value) }
     }
 
-    private fun replace(show: Show) {
-        if (_shows.value.any { it.sid == show.sid && it == show }) return        // nothing new to keep
-        _shows.update { list -> list.map { if (it.sid == show.sid) show else it } }
-        saveShows()
+    /** Changes a show as it is by now: what's found out about it takes a while, and the listener may have moved or renamed it since. */
+    private fun alter(sid: String, change: (Show) -> Show) {
+        val before = _shows.value
+        _shows.update { list -> list.map { if (it.sid == sid) change(it) else it } }
+        if (_shows.value != before) saveShows()
     }
 
     private fun setEpisodes(sid: String, all: List<Episode>) {
+        if (show(sid) == null) return                    // removed while they were on their way
         val tidy = all.distinctBy { it.id }.map { if (it.desc.length > NOTES) it.copy(desc = it.desc.take(NOTES) + "…") else it }   // long show notes cost memory
         val list = newestFirst(tidy)
-        if (_episodes.value[sid] == list) return
+        if (_episodes.value[sid] == list && sid in marks.value) return    // saved already; with no mark, the saved lists have been cleared
         _episodes.update { it + (sid to list) }
         saveEpisodes(sid)
     }
@@ -342,8 +349,11 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
     // ---- adding and removing ----
     fun has(feedUrl: String) = _shows.value.any { it.feedUrl == feedUrl && feedUrl.isNotBlank() }
 
+    /** The show with this feed, or the one that was added from it and has moved to another address since. */
+    private fun byFeed(url: String): Show? { val sid = stableId("u-", url); return _shows.value.firstOrNull { it.feedUrl == url || it.sid == sid } }
+
     fun addFromApple(a: AppleShow): Show {
-        _shows.value.firstOrNull { it.feedUrl == a.feedUrl }?.let { return it }
+        byFeed(a.feedUrl)?.let { return it }
         val s = Show(sid = stableId("u-", a.feedUrl), title = a.title, author = a.artist, image = a.artwork, feedUrl = a.feedUrl, addedAt = Clock.now())
         _shows.update { it + s }
         saveShows()
@@ -390,9 +400,10 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         }
         val c = Crawler.crawl(url, "", stableId("u-", url))
         if (c.source == "rss") {
+            byFeed(c.feedUrl)?.let { return it }
             val f = Net.fetch(c.feedUrl)
             val sid = stableId("u-", f.finalUrl)
-            _shows.value.firstOrNull { it.sid == sid }?.let { return it }
+            byFeed(f.finalUrl)?.let { return it }
             val info = Feeds.parse(f.text, sid, f.finalUrl)
             if (info.episodes.isEmpty()) throw FetchException("This feed has no playable episodes.")
             val s = Show(sid = sid, title = info.title.ifBlank { "Untitled show" }, author = info.author, image = info.image, feedUrl = f.finalUrl,
@@ -417,10 +428,11 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         return try {
             val c = withContext(Dispatchers.Default) { Crawler.crawl(url.trim(), show.title, sid) }
             if (c.source == "rss") {
-                replace(show.copy(source = "rss", feedUrl = c.feedUrl, status = "ready"))
+                alter(sid) { it.copy(source = "rss", feedUrl = c.feedUrl, status = "ready") }
+                _loading.first { sid !in it }            // a look at the old address may still be going on
                 refreshNow(sid)
             } else {
-                replace(show.copy(source = "web", pageUrl = c.pageUrl, status = "ready", image = show.image.ifBlank { c.image }))
+                alter(sid) { it.copy(source = "web", pageUrl = c.pageUrl, status = "ready", image = it.image.ifBlank { c.image }) }
                 setEpisodes(sid, c.episodes)
                 _errors.update { it - sid }
                 null
@@ -433,9 +445,9 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
     }
 
     // ---- the listener's own arrangement: names, pins, groups and order ----
-    fun rename(sid: String, name: String) = arrange(sid) { it.copy(alias = name.trim().takeIf { n -> n != it.title }.orEmpty()) }
-    fun setPinned(sid: String, pinned: Boolean) = arrange(sid) { it.copy(pinned = pinned) }
-    fun setGroup(sid: String, group: String) = arrange(sid) { it.copy(group = group.trim()) }
+    fun rename(sid: String, name: String) = alter(sid) { it.copy(alias = name.trim().takeIf { n -> n != it.title }.orEmpty()) }
+    fun setPinned(sid: String, pinned: Boolean) = alter(sid) { it.copy(pinned = pinned) }
+    fun setGroup(sid: String, group: String) = alter(sid) { it.copy(group = group.trim()) }
 
     /** Puts the shows in this order (any not listed keep their place at the end). */
     fun reorder(sids: List<String>) {
@@ -443,14 +455,9 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         saveShows()
     }
 
-    private fun arrange(sid: String, change: (Show) -> Show) {
-        _shows.update { list -> list.map { if (it.sid == sid) change(it) else it } }
-        saveShows()
-    }
-
-    fun setCover(sid: String, uri: String) = arrange(sid) { it.copy(cover = uri, coverStyle = "") }
-    fun setCoverStyle(sid: String, style: String) = arrange(sid) { it.copy(coverStyle = style, cover = "") }
-    fun resetCover(sid: String) = arrange(sid) { it.copy(cover = "", coverStyle = "") }
+    fun setCover(sid: String, uri: String) = alter(sid) { it.copy(cover = uri, coverStyle = "") }
+    fun setCoverStyle(sid: String, style: String) = alter(sid) { it.copy(coverStyle = style, cover = "") }
+    fun resetCover(sid: String) = alter(sid) { it.copy(cover = "", coverStyle = "") }
 
     private var lastRemoved: Triple<Show, List<Episode>, Int>? = null
 
@@ -468,11 +475,15 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
     fun remove(sid: String) {
         val show = show(sid) ?: return
         lastRemoved = Triple(show, _episodes.value[sid].orEmpty(), _shows.value.indexOfFirst { it.sid == sid })
-        _shows.update { list -> list.filterNot { it.sid == sid } }
-        _episodes.update { it - sid }
+        takeOff(show)
+    }
+
+    private fun takeOff(show: Show) {
+        _shows.update { list -> list.filterNot { it.sid == show.sid } }
+        _episodes.update { it - show.sid }
         saveShows()
-        storage.delete("eps-$sid.json")
-        marks.update { it - sid }
+        storage.delete("eps-${show.sid}.json")
+        marks.update { it - show.sid }
         show.preset?.let { removed = removed + it; saveRemoved() }
     }
 
@@ -483,9 +494,12 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
     fun lineup(): Lineup = read("queue.json") { json.decodeFromString(Lineup.serializer(), it) } ?: Lineup()
     fun saveLineup(l: Lineup) = storage.write("queue.json") { json.encodeToString(Lineup.serializer(), l) }
 
+    /** The saved episode lists that can be downloaded again. That of the imported audio can't, so it isn't one of them. */
+    fun fetchedLists(): List<String> = storage.list("eps-").filter { it != "eps-local.json" }
+
     /** Deletes the cached episode lists; each show downloads its list again the next time it's refreshed. */
     fun clearEpisodeCache(): Int {
-        val names = storage.list("eps-")
+        val names = fetchedLists()
         names.forEach { storage.delete(it) }
         marks.value = emptyMap()                         // so the next refresh downloads each feed again
         storage.delete("feeds.json")
@@ -501,12 +515,14 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
 
     fun exportOpml(): String = Opml.export(_shows.value)
 
-    /** Adds the shows in an OPML file that aren't on the shelf yet. Returns how many were added. */
+    /** Adds the shows in an OPML file that aren't on the shelf yet. A poster show that's still being looked for gets its feed from there. Returns how many came in. */
     fun importOpml(text: String): Int {
-        val fresh = Opml.read(text).filter { (_, url) -> _shows.value.none { it.feedUrl == url } }
-            .map { (title, url) -> Show(sid = stableId("u-", url), title = title, feedUrl = url, addedAt = Clock.now()) }
+        val awaited = _shows.value.filter { it.preset != null && it.status != "ready" }.associateBy { it.title.lowercase() }.toMutableMap()
+        val fresh = Opml.read(text).filter { (_, url) -> byFeed(url) == null }.map { (title, url) ->
+            awaited.remove(title.lowercase())?.copy(feedUrl = url, status = "ready") ?: Show(sid = stableId("u-", url), title = title, feedUrl = url, addedAt = Clock.now())
+        }.distinctBy { it.sid }
         if (fresh.isEmpty()) return 0
-        _shows.update { it + fresh }
+        _shows.update { list -> list.map { s -> fresh.firstOrNull { it.sid == s.sid } ?: s } + fresh.filter { f -> list.none { it.sid == f.sid } } }
         saveShows()
         scope.launch {
             val gate = Semaphore(4)
