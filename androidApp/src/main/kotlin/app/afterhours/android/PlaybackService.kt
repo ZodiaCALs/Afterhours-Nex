@@ -26,10 +26,14 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.TrackGroupArray
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -70,18 +74,14 @@ class PlaybackService : MediaSessionService() {
             .setUserAgent("AfterhoursNex/${AppInfo.VERSION} (Android podcast player)")
         // Embedded pictures aren't needed (they can be megabytes), and files with no index of their own can still be moved about in.
         val formats = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true).setMp3ExtractorFlags(Mp3Extractor.FLAG_DISABLE_ID3_METADATA)
-        // Several minutes are fetched in one go, and then the Wi-Fi can rest until only one is left; that also carries a listener through
-        // a tunnel. The last moments are kept, so going back 15 seconds is instant.
-        val buffer = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(60_000, 480_000, 1_000, 2_500)
-            .setBackBuffer(45_000, true)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
-        // Only sound is played, so nothing is ever set up for pictures.
+        // Only sound is played, so nothing is ever set up for pictures, and those of a video are let go of as they come in.
+        val files = DefaultMediaSourceFactory(DefaultDataSource.Factory(this) { SameFile(http.createDataSource()) }, formats)
+            .setLoadErrorHandlingPolicy(Patience)
+            .setLoadOnlySelectedTracks(true)
         val sound = RenderersFactory { handler, _, audio, _, _ -> arrayOf(MediaCodecAudioRenderer(this, MediaCodecSelector.DEFAULT, handler, audio)) }
         val player = ExoPlayer.Builder(this, sound)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this) { SameFile(http.createDataSource()) }, formats).setLoadErrorHandlingPolicy(Patience))
-            .setLoadControl(buffer)
+            .setMediaSourceFactory(files)
+            .setLoadControl(Ahead())
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -216,6 +216,27 @@ private class SameFile(private val web: HttpDataSource) : HttpDataSource by web 
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Uri, Uri>?) = size > 12
         })
     }
+}
+
+/**
+ * Fetches several minutes in one go, and then the Wi-Fi can rest until only one is left; that also carries a listener through a tunnel.
+ * The last moments are kept, so going back 15 seconds is instant. Of a video it's never more than a minute ahead: the pictures have to be
+ * fetched along with the sound, and minutes of them would use up a data plan for nothing.
+ */
+@OptIn(UnstableApi::class)
+private class Ahead : DefaultLoadControl(
+    DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE), LEAST, LEAST, 480_000, 480_000, 1_000, 1_000, 2_500, 2_500, C.LENGTH_UNSET, true, true, 45_000, true,
+) {
+    private var video = false
+
+    override fun onTracksSelected(now: LoadControl.Parameters, tracks: TrackGroupArray, played: Array<ExoTrackSelection?>) {
+        video = (0 until tracks.length).any { tracks[it].type == C.TRACK_TYPE_VIDEO }
+        super.onTracksSelected(now, tracks, played)
+    }
+
+    override fun shouldContinueLoading(now: LoadControl.Parameters): Boolean = super.shouldContinueLoading(now) && !(video && now.bufferedDurationUs > LEAST * 1_000L)
+
+    private companion object { const val LEAST = 60_000 }
 }
 
 /** Gives up at once on a link that's gone, and is patient with a connection that comes and goes. */
