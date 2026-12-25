@@ -35,19 +35,21 @@ fun PreviewScreen(app: AppState, p: Screen.Preview) {
     var error by remember(p) { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
     val compact = LocalCompact.current
-    LaunchedEffect(p) {
+    suspend fun load() {
         try {
             var url = p.feedUrl
             if (url.isBlank() && p.term.isNotBlank()) url = Apple.search(p.term, p.country, 10).firstOrNull { related(it.title, p.title) }?.feedUrl.orEmpty()
             if (url.isBlank()) url = p.site
             if (url.isBlank()) throw FetchException("Couldn’t find a public feed for ${p.title}.")
             feedUrl = url
-            info = Peek.feed(url)
+            info = Peek.feed(url); error = null
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            error = tr(e.message ?: "Couldn’t load episodes.")
+            val why = tr(e.message ?: "Couldn’t load episodes.")
+            if (info == null) error = why else app.say(why)
         }
     }
+    LaunchedEffect(p) { load() }
     val onShelf = shows.firstOrNull { (feedUrl.isNotBlank() && it.feedUrl == feedUrl) || it.title.equals(p.title, ignoreCase = true) }
     val title = info?.title?.ifBlank { null } ?: p.title
     val image = info?.image?.ifBlank { null } ?: p.image
@@ -63,7 +65,7 @@ fun PreviewScreen(app: AppState, p: Screen.Preview) {
             }
         }
     }
-    if (LocalTouch.current) { TouchPreviewPage(app, title, image, info, error, onShelf, adding, add); return }
+    if (LocalTouch.current) { TouchPreviewPage(app, title, image, info, error, onShelf, adding, add) { load() }; return }
     val hue = remember(title) { hueOf(title) }
     val tint = Color.hsl(hue, 0.5f, if (look.dark) 0.24f else 0.86f)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad()) {
@@ -116,18 +118,24 @@ fun RadioScreen(app: AppState) {
     var error by remember { mutableStateOf<String?>(null) }
     val code = region.ifBlank { near }
     val android = app.platform.name == "Android"
-    LaunchedEffect(code, term) {
-        stations = null; error = null
+    suspend fun load(again: Boolean = false) {
+        val asked = term
+        fun current() = asked == term && code == region.ifBlank { near }           // nothing else has been asked for meanwhile
         try {
             // the desktop player takes MP3 and AAC streams (and HLS); Android plays them all
-            stations = Radio.stations(code, term).filter { android || it.hls == 1 || it.codec.uppercase() in setOf("MP3", "AAC", "AAC+", "") }
+            val found = Radio.stations(code, asked, again = again).filter { android || it.hls == 1 || it.codec.uppercase() in setOf("MP3", "AAC", "AAC+", "") }
+            if (current()) { stations = found; error = null }
         } catch (e: CancellationException) { throw e
-        } catch (e: Exception) { error = tr(e.message ?: "The radio directory didn’t answer.") }
+        } catch (e: Exception) {
+            val why = tr(e.message ?: "The radio directory didn’t answer.")
+            if (current()) { if (stations.isNullOrEmpty()) error = why else app.say(why) }
+        }
     }
+    LaunchedEffect(code, term) { stations = null; error = null; load() }
     val touch = LocalTouch.current
     val two = twoAbreast
     PageTop(tr("Radio"))
-    PageList {
+    PageList(onRefresh = { load(again = true) }) {
         item { PageTitle(tr("Radio"), tr("Public FM and AM stations, live from around the world.")) }
         item {
             ChipRow(Modifier.padding(top = if (touch) 10.dp else 18.dp)) {

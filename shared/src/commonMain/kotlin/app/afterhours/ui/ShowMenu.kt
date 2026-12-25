@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,7 +61,8 @@ fun ShowList(app: AppState, shows: List<Show>, current: Screen, modifier: Modifi
     }
     if (arranged !== shows && carrying.key == null) { arranged = shows; order = sectionsOf(shows) }       // news about a show doesn't disturb one being moved
 
-    LazyColumn(modifier, list, flingBehavior = gliding(), contentPadding = PaddingValues(bottom = if (touch) 12.dp else 0.dp)) {
+    val band = rememberOverscrollEffect()
+    LazyColumn(modifier.stretchy(band, list), list, flingBehavior = gliding(), overscrollEffect = band, contentPadding = PaddingValues(bottom = if (touch) 12.dp else 0.dp)) {
         before()
         order.forEachIndexed { si, (label, sids) ->
             if (label.isNotEmpty()) item(key = "h:$si:$label") {

@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.InteractionSource
@@ -31,6 +32,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -47,7 +49,9 @@ import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -189,6 +193,19 @@ class RubberBand : OverscrollEffect {
     }
 }
 
+/**
+ * Lets something that scrolls stretch even when it all fits, as everything on iPadOS does. Compose only stretches what can be scrolled,
+ * so the start of a pull is handed to the [band] here; once that's under way, Compose carries on with it.
+ */
+@Composable
+fun Modifier.stretchy(band: OverscrollEffect?, list: ScrollableState): Modifier = if (band !is RubberBand) this else nestedScroll(remember(band, list) {
+    object : NestedScrollConnection {
+        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+            if (available.y == 0f || list.canScrollForward || list.canScrollBackward || band.isInProgress) Offset.Zero
+            else band.applyToScroll(Offset(0f, available.y), source) { Offset.Zero }
+    }
+})
+
 // ---- touching ----
 
 /** What a finger, the pointer or the keyboard is on lights up quietly, instead of ink spreading out from it. */
@@ -327,7 +344,7 @@ fun PageList(modifier: Modifier = Modifier, bottom: Dp = 32.dp, hero: Boolean = 
     val top = LocalTopSpace.current
     val band = remember { RubberBand() }
     SideEffect { head?.list = state }
-    LazyColumn(modifier.fillMaxSize(), state, flingBehavior = Glide, overscrollEffect = band, content = content,
+    LazyColumn(modifier.fillMaxSize().stretchy(band, state), state, flingBehavior = Glide, overscrollEffect = band, content = content,
         contentPadding = PaddingValues(start = LocalSideSpace.current, top = if (hero) 0.dp else top, bottom = bottom + LocalBottomSpace.current))
     if (onRefresh != null) Refresher(band, top, onRefresh)
 }
@@ -338,8 +355,9 @@ fun PageGrid(columns: GridCells, sides: Dp, modifier: Modifier = Modifier, botto
     val state = rememberLazyGridState()
     val touch = LocalTouch.current
     val head = LocalHead.current
+    val band = rememberOverscrollEffect()
     SideEffect { head?.grid = state }
-    LazyVerticalGrid(columns, modifier.fillMaxSize(), state, flingBehavior = gliding(), content = content,
+    LazyVerticalGrid(columns, modifier.fillMaxSize().stretchy(band, state), state, flingBehavior = gliding(), overscrollEffect = band, content = content,
         contentPadding = PaddingValues(start = LocalSideSpace.current + sides, end = sides, top = if (touch) LocalTopSpace.current else 0.dp, bottom = bottom + LocalBottomSpace.current))
 }
 
@@ -348,8 +366,9 @@ fun PageGrid(columns: GridCells, sides: Dp, modifier: Modifier = Modifier, botto
 fun PageColumn(modifier: Modifier = Modifier, bottom: Dp = 32.dp, beside: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val state = rememberScrollState()
     val head = LocalHead.current
+    val band = rememberOverscrollEffect()
     SideEffect { if (beside) head?.beside = state else head?.column = state }
-    Column(Modifier.fillMaxSize().verticalScroll(state, flingBehavior = gliding()).padding(start = LocalSideSpace.current, top = LocalTopSpace.current, bottom = bottom + LocalBottomSpace.current).then(modifier), content = content)
+    Column(Modifier.fillMaxSize().stretchy(band, state).verticalScroll(state, band, flingBehavior = gliding()).padding(start = LocalSideSpace.current, top = LocalTopSpace.current, bottom = bottom + LocalBottomSpace.current).then(modifier), content = content)
 }
 
 /** The colour behind a page's header. It goes on under the sidebar, and above the page for when that's pulled down. */

@@ -15,6 +15,7 @@ AfterhoursNex 1.3.0 is for Android tablets. The app is laid out afresh for them,
   - **Upright, or sharing the screen:** tabs along the top, and the sidebar slides over the page when you ask for it.
   - **Narrow:** tabs at the bottom, as on a phone.
 - **Pages slide over each other.** Swipe from the left edge, or use Android's back gesture, and the page follows your finger. Big titles tuck into the bar as you scroll, and lists stretch at their ends.
+- **Pull down to look again** in Listen Now, a show, its preview or Radio.
 - **Menus lift what you hold.** Hold a show or an episode, and it lifts off the page with its menu beside it. In the sidebar, keep hold and drag to put your shows in order.
 - **Swipe an episode** right to line it up, or left to mark it as played.
 - **Now Playing, side by side.** The cover and controls sit next to the captions, the notes or what's up next. Swipe down to put it away.
@@ -47,6 +48,8 @@ These help on Windows, macOS and Linux as well. The Android app is also a fifth 
 - **What you do to a show stays done.** A pin, name, group or cover given to a show while it was being refreshed used to be undone a moment later.
 - **Importing your shows no longer doubles any.** The poster shows still being looked for take their feeds from your list instead.
 - **Clearing the episode lists** in Settings › Storage leaves the audio you've imported alone.
+- **A file that can't be opened or saved** is only a message now. It used to close the app.
+- **Starting a video pauses the episode you were in.** It used to play on, under the video's name, until the video's sound had arrived.
 
 ## Downloads
 

@@ -59,10 +59,10 @@ object Radio {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     private val cache = mutableMapOf<String, List<Station>>()
 
-    /** The most listened-to stations in a country (ISO code such as "JP"), or matching [name]. */
-    suspend fun stations(country: String, name: String = "", limit: Int = 60): List<Station> {
+    /** The most listened-to stations in a country (ISO code such as "JP"), or matching [name]. They're only asked for once, unless it's wanted [again]. */
+    suspend fun stations(country: String, name: String = "", limit: Int = 60, again: Boolean = false): List<Station> {
         val key = "$country|$name"
-        cache[key]?.let { return it }
+        if (!again) cache[key]?.let { return it }
         val q = buildString {
             append("/json/stations/search?hidebroken=true&order=clickcount&reverse=true&limit=$limit")
             if (country.isNotBlank()) append("&countrycode=").append(country)

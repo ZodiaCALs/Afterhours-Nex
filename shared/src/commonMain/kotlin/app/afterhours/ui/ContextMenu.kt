@@ -200,7 +200,7 @@ private fun MenuOverPage(app: AppState, m: LiftedMenu) {
             val onRight = m.from.center.x > c.maxWidth / 2f && m.from.width < c.maxWidth * 0.6f
             val x = (m.from.center.x - w / 2).coerceIn(edge.toFloat(), maxOf(edge.toFloat(), c.maxWidth - edge - w))
             val stacked = h + gap + menu.height <= bottom - top
-            val y = if (stacked) (m.from.center.y - h / 2).coerceIn(top.toFloat(), bottom - h - gap - menu.height) else (m.from.center.y - h / 2).coerceIn(top.toFloat(), maxOf(top.toFloat(), bottom - h))
+            val y = (m.from.center.y - h / 2).coerceIn(top.toFloat(), maxOf(top.toFloat(), bottom - h - (if (stacked) gap + menu.height else 0)))
             val mx: Float; val my: Float
             if (m.at != null) {
                 mx = m.at.x.coerceIn(edge.toFloat(), (c.maxWidth - edge - menu.width).toFloat().coerceAtLeast(edge.toFloat()))

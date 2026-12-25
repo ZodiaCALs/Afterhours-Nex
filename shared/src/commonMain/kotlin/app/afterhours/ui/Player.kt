@@ -419,7 +419,7 @@ private fun QueuePanel(app: AppState, e: Episode) {
     }
     val shape = remember { RoundedCornerShape(14.dp) }
     val rest = remember(e.id, queue, episodes, settings.sort) { app.playback.following(20).filterNot { f -> queue.any { it.id == f.id } } }
-    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), list, flingBehavior = gliding(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "title") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 PanelTitle(tr("Up Next"), Modifier.weight(1f))

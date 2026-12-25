@@ -124,11 +124,11 @@ internal fun TouchShowPage(app: AppState, show: Show, list: List<Episode>, loadi
     }
 }
 
-/** A show that isn't on the shelf yet: its episodes play from here, and Add puts it there. */
+/** A show that isn't on the shelf yet: its episodes play from here, and Add puts it there. Pulling the page down looks at its feed again. */
 @Composable
-internal fun TouchPreviewPage(app: AppState, title: String, image: String, info: FeedInfo?, error: String?, onShelf: Show?, adding: Boolean, onAdd: () -> Unit) {
+internal fun TouchPreviewPage(app: AppState, title: String, image: String, info: FeedInfo?, error: String?, onShelf: Show?, adding: Boolean, onAdd: () -> Unit, onRefresh: suspend () -> Unit) {
     PageTop(title, hero = true)
-    PageList(hero = true) {
+    PageList(hero = true, onRefresh = onRefresh) {
         item(key = "hero") {
             PageHero(title, { m -> Artwork(image, title, m, corner = 20.dp, shadow = true) }) { middle ->
                 Text(tr("Preview"), style = Type.meta, color = look.accent)
