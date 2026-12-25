@@ -2,7 +2,7 @@
 
 *How many times do I have left to see you again in my life?*
 
-AfterhoursNex 1.3.0 is for Android tablets. The app is laid out afresh for them, and moves the way apps do on iPadOS. Phones get the same app, with tabs at the bottom. It opens sooner, scrolls more lightly and asks less of the battery.
+AfterhoursNex 1.3.0 is for Android tablets. The app is laid out afresh for them, and moves the way apps do on iPadOS. Phones get the same app, with tabs at the bottom. It opens sooner, scrolls more smoothly and takes up a fifth of the space.
 
 **Updating on Android:** remove the earlier version first, because the two are signed with different keys. That also removes its shelf, so export your shows in **Settings › Library** before you do, and import them afterwards.
 
@@ -32,16 +32,21 @@ AfterhoursNex 1.3.0 is for Android tablets. The app is laid out afresh for them,
 - **Open links and files with AfterhoursNex.** Podcast links and feeds open as a preview, OPML files are imported, and audio files go on the shelf. Sharing from another app works too.
 - **Hold the app's icon** for Search, Library, or to carry on listening. The icon can also take your wallpaper's colours.
 - **A language of its own,** in Android's settings as well as in the app (Android 13 or later).
-- **More radio stations,** now that those sent as HLS play too.
+- **More radio stations,** now that those sent as HLS play too. The one you were listening to is still there the next time you open the app.
 
 ### Lighter and quicker
 
-- **Opening:** your shelf is read in the background, so a big one no longer holds the app up.
-- **Listening:** your place is kept in memory and written down twice a minute, instead of every five seconds. On Android, several minutes of an episode are fetched at a time, so the radio can rest in between.
+- **Opening:** Listen Now is all there from the first moment. The rest of your shelf is read in the background, so a big one no longer holds the app up.
+- **Listening:** your place is kept in memory and written down twice a minute, instead of every five seconds. On Android, several minutes of an episode are fetched at a time, so the Wi-Fi can rest in between.
 - **New episodes:** feeds are read about three times as fast, and ones that haven't changed aren't downloaded again.
-- **The Android app is smaller:** what isn't used is left out of it.
 
-These help on Windows, macOS and Linux as well.
+These help on Windows, macOS and Linux as well. The Android app is also a fifth of the size (3.8 MB instead of 18.6 MB), and uses about a quarter less memory.
+
+### Put right
+
+- **What you do to a show stays done.** A pin, name, group or cover given to a show while it was being refreshed used to be undone a moment later.
+- **Importing your shows no longer doubles any.** The poster shows still being looked for take their feeds from your list instead.
+- **Clearing the episode lists** in Settings › Storage leaves the audio you've imported alone.
 
 ## Downloads
 
@@ -70,7 +75,7 @@ These help on Windows, macOS and Linux as well.
 - On Android, auto captions need a connected computer, and work for episodes from the web, not for files imported on the tablet or phone.
 - On tablets and phones the opening animation plays the first time only. Settings › Appearance can bring it back.
 - AfterhoursNex starts with a fresh shelf; it doesn't read an Afterhours library.
-- Video podcasts need yt-dlp on your computer (`brew install yt-dlp`, `winget install yt-dlp` or `pip install yt-dlp`). On a phone, they and auto captions come from your computer once you've connected it in Settings › Your computer.
+- Video podcasts need yt-dlp on your computer (`brew install yt-dlp`, `winget install yt-dlp` or `pip install yt-dlp`). On a tablet or phone, they and auto captions come from your computer once you've connected it in Settings › Your computer.
 - On desktop, media keys and the system's Now Playing controls aren't connected yet. Episodes in Opus, Ogg or FLAC take a moment to convert before they start.
 
 ## What was new in 1.2.0
