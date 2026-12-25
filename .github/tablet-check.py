@@ -89,12 +89,24 @@ def media():
 def crashes(tag):
     o = sh("logcat", "-d", "-v", "brief"); lines = o.split("\n")
     bad = [l for l in lines if re.search(r"FATAL EXCEPTION|E/AndroidRuntime|ANR in " + PKG, l)]
-    say("CRASHES", tag + ":", len([l for l in bad if "FATAL" in l or "ANR in" in l])); [say("  ", l[:260]) for l in bad[:70]]
+    ends = [l for l in lines if re.search(r"Fatal signal.*afterhours|Process \S*afterhours\S* .*has died|Killing \d+:\S*afterhours|lowmemorykiller.*afterhours|SYSTEM PROCESS", l)]
+    say("CRASHES", tag + ":", len([l for l in bad if "FATAL" in l or "ANR in" in l]) + sum("Fatal signal" in l for l in ends)); [say("  ", l[:260]) for l in bad[:70]]; [say("   ended:", l[:230]) for l in ends[:12]]; used(tag)
     trace = "\n".join(re.sub(r"^E/AndroidRuntime\(\s*\d+\): ?", "", l) for l in bad)
     if trace and os.path.exists("apk/mapping.txt"):
         open("trace.txt", "w").write(trace); say(subprocess.run([os.environ["ANDROID_HOME"] + "/cmdline-tools/latest/bin/retrace", "apk/mapping.txt", "trace.txt"], capture_output=True, text=True).stdout[:9000])
     odd = [l for l in lines if re.search(r"W/System.err|StrictMode|ExoPlayerImplInternal|ForegroundService|OpenGLRenderer.*(rror|ailed)|" + PKG + r".*(not allowed|denied|Exception)", l) and "SLF4J" not in l and "MediaSessionService" not in l]; [say("  noted:", l[:230]) for l in odd[:14]]
     sh("logcat", "-c")
+def used(tag, who=PKG):
+    """How much memory something uses of what Android lets it have."""
+    p = shell("pidof " + who).strip().split(" ")[0]; q = "grep -aE '^(Heap: |Total memory|Max memory)'"; o = shell("debuggerd -j %s 2>/dev/null | %s" % (p, q)) if p else ""
+    if p and "Max" not in o: shell("kill -3 " + p); nap(3); o = shell("cat $(ls -t /data/anr/* | head -1) | %s | tail -3" % q)
+    say("  MEMORY of %s, %s: %s" % (who.split(".")[-1], tag, " | ".join(o.strip().split("\n")) if p else "it isn't running"))
+def again_with(limit):
+    """Starts Android once more. An emulator can start before it's told how much memory an app may have, and then that's 16 MB; no tablet gives less than 80. A limit makes it a cheap one."""
+    told = lambda: " ".join(shell("getprop | grep -E 'dalvik.vm.heap(size|growthlimit|startsize)]|ro.boottime.(zygote|qemu-props|ranchu-setup|goldfish-setup)]'").split())
+    say("  as Android first started:", told()); say(sh("root").strip()); nap(5); sh("wait-for-device"); used("as it first started", "com.android.systemui")
+    if limit: shell("setprop dalvik.vm.heapgrowthlimit " + limit)
+    shell("setprop sys.boot_completed 0; stop"); nap(5); shell("start"); nap(5); up(); say("  started once more:", told()); used("started once more", "com.android.systemui")
 def size(w, h, d): shell("wm size %dx%d" % (w, h)); shell("wm density %d" % d); nap(3)
 def screen():
     """The screen as it's held now, in pixels and in dp."""
@@ -113,10 +125,12 @@ def go(name, then=2):
     press(b, then); return True
 places = {}
 
-def ready():
+def up():
     for _ in range(300):
         if shell("getprop sys.boot_completed").strip() == "1": break
         nap(2)
+def ready():
+    up(); again_with(os.environ.get("HEAP", ""))
     shell("settings put system accelerometer_rotation 0; settings put system user_rotation 0; svc power stayon true; settings put secure immersive_mode_confirmations confirmed; settings put global hide_error_dialogs 1"); key(82); shell("wm dismiss-keyguard"); nap(6)
     for _ in range(40):              # until it has calmed down after starting
         m = re.search(r"load average: ([\d.]+)", shell("uptime"))       # /proc/loadavg is out of reach on Android 9
@@ -466,6 +480,19 @@ def bench(keys):
             opens(label + again, 9); seen(label + again, 5); scrolls(label + again); crashes(label)
             if not again: fill(); traced(label, cls if apk == NEW else {}, met if apk == NEW else {})
 
+def big(keys):
+    """A shelf of 12,000 episodes: opened, looked through for new ones, gone through, and searched."""
+    shelf(keys); w, h, dw, dh = screen(); u = w / dw; install(NEW); shell("pm grant %s android.permission.POST_NOTIFICATIONS 2>/dev/null" % PKG); start(8); fill(); sh("logcat", "-c")
+    opens("a big shelf", 4); nap(75); shot("k1-home"); texts(30); crashes("a big shelf, 80 s after it opened")
+    scrolls("a big shelf"); crashes("a show with 400 episodes")
+    for i in range(2, 9):
+        if tap("Show %02d" % i, part=True, where=lambda b: b[2] < w * 0.34, then=2.5): [(shell("input swipe %d %d %d %d 110" % (w * 0.62, h * 0.8, w * 0.62, h * 0.25)), nap(0.5)) for _ in range(6)]
+    shot("k2-eight-shows"); crashes("eight shows one after another")
+    go("Listen Now", 2); [(shell("input swipe %d %d %d %d 110" % (w * 0.62, h * 0.8, w * 0.62, h * 0.25)), nap(0.5)) for _ in range(12)]; shot("k3-home-further-down"); go("Library", 2.5); shot("k4-library")
+    go("Search", 2); b = next((box(n) for n in nodes() if n.get("class", "").endswith("EditText")), None)
+    if b: press(b, 1.5); shell("input text harbour"); key(66, 9); shot("k5-search"); texts(30)
+    crashes("searched"); turn(1); go("Listen Now", 3); shot("k6-turned"); turn(0); crashes("turned"); key(3, 5); used("out of sight"); start(4); shot("k7-back"); crashes("the end")
+
 # ---- opened over and over, just after the network has gone ----
 def stacks(pid): return [x for x in re.split(r"\n(?=\")", shell("debuggerd -j %s" % pid, t=60)) if x.startswith('"')]
 def doing(p, who):
@@ -558,6 +585,7 @@ def links():
 
 ready(); API = int(shell("getprop ro.build.version.sdk"))
 if what == "last": walk(False); links()
+elif what == "big": big(re.findall(r'"key"\s*:\s*"([^"]+)"', open("shared/src/commonMain/kotlin/app/afterhours/core/CatalogData.kt").read()))
 elif what == "starts": starts()
 elif what == "again": again()
 elif what == "speed": bench(re.findall(r'"key"\s*:\s*"([^"]+)"', open("shared/src/commonMain/kotlin/app/afterhours/core/CatalogData.kt").read()))

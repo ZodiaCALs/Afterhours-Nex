@@ -49,11 +49,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: last, api: 36, device: pixel_tablet }
-          - { what: last, api: 34, device: pixel_tablet }
           - { what: last, api: 29, device: pixel_c }
-          - { what: last, api: 33, device: pixel_2 }
-          - { what: last, api: 28, device: pixel_2 }
+          - { what: last, api: 26, device: pixel_c, heap: 96m }
+          - { what: big, api: 29, device: pixel_c, heap: 96m }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -76,5 +74,7 @@ jobs:
           nohup $ANDROID_HOME/emulator/emulator -avd it -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none -camera-front none -memory 4096 -cores 4 > emulator.txt 2>&1 &
           sleep 5; timeout 300 $ANDROID_HOME/platform-tools/adb wait-for-device || (cat emulator.txt; df -h; exit 1)
       - run: python3 .github/tablet-check.py apk/new.apk apk/old.apk ${{ matrix.what }}
+        env:
+          HEAP: ${{ matrix.heap }}
       - if: always()
         run: tail -30 emulator.txt
