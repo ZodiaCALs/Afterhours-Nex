@@ -17,6 +17,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.net.InetSocketAddress
 import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -48,6 +49,8 @@ class RefreshTest {
     private val looked = CopyOnWriteArrayList<String>()          // what it has been asked for
     @Volatile private var mood = ""
     @Volatile private var computer = ""                          // what the paired computer says
+    @Volatile private var daily = 0                              // how many episodes the daily show has…
+    @Volatile private var cutOff = false                         // …and whether the connection goes while they're on their way
     private val called = Semaphore(0)                            // the slow feed has been asked for
     private val answer = Semaphore(0)                            // and may answer
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -73,6 +76,22 @@ class RefreshTest {
             called.release()
             answer.acquire()
             val body = "<rss><channel><title>Slow</title><description>It takes its time.</description><item><title>No. 1</title><guid>g1</guid><enclosure url=\"/1.mp3\" type=\"audio/mpeg\"/></item></channel></rss>".encodeToByteArray()
+            x.sendResponseHeaders(200, body.size.toLong()); x.responseBody.use { it.write(body) }
+        }
+        createContext("/daily.xml") { x ->                      // 2 KB about each of thousands of episodes
+            val notes = "<p>What’s behind today’s story, and what’s next.</p>".repeat(40)
+            val body = (daily downTo 1).joinToString("", "<rss><channel><title>Daily</title>", "</channel></rss>") {
+                "<item><title>No. $it</title><guid>g$it</guid><description><![CDATA[$notes]]></description><enclosure url=\"/$it.mp3\" type=\"audio/mpeg\"/></item>"
+            }.encodeToByteArray()
+            x.sendResponseHeaders(200, body.size.toLong())
+            x.responseBody.write(body, 0, if (cutOff) body.size / 2 else body.size)
+            x.close()
+        }
+        createContext("/old.xml") { x ->                        // a feed in the charset that's asked for
+            val (charset, title) = URLDecoder.decode(x.requestURI.rawQuery, "UTF-8").split(":")
+            val body = (1..2000).joinToString("", "<?xml version=\"1.0\" encoding=\"$charset\"?><rss><channel><title>$title</title>", "</channel></rss>") {
+                "<item><title>$title$it</title><enclosure url=\"/$it.mp3\" type=\"audio/mpeg\"/></item>"
+            }.toByteArray(charset(charset))
             x.sendResponseHeaders(200, body.size.toLong()); x.responseBody.use { it.write(body) }
         }
         createContext("/search") { x ->                         // Apple's directory, which hangs up without a word when there's no connection
@@ -238,6 +257,49 @@ class RefreshTest {
         assertEquals(5, asked.size)
         lib.clearEpisodeCache()
         assertTrue(disk.list("eps-").isEmpty() && disk.read("feeds.json") == null)
+    }
+
+    @Test fun readsTheFeedOfADailyShow() = runBlocking {
+        daily = 2100
+        val lib = Library(shelf(), scope)
+        lib.load()
+        val sid = lib.addByLink("$site/daily.xml").sid
+        fun shown() = lib.episodes.value[sid]!!.let { it.size to it.first().title }
+        assertEquals(2100 to "No. 2100", shown(), "a feed of 5 MB is as good as any other")
+        assertEquals(2100, Peek.feed("$site/daily.xml").episodes.size)
+        assertNull(lib.refreshNow(sid))
+        val first = lib.episodes.value[sid]
+        assertNull(lib.refreshNow(sid))
+        assertSame(first, lib.episodes.value[sid], "the same feed again")
+
+        daily = 2101; cutOff = true
+        assertEquals("The site stopped answering partway through.", lib.refreshNow(sid))
+        assertEquals(2100 to "No. 2100", shown(), "half a feed doesn't cost the other half")
+        cutOff = false
+        assertNull(lib.refreshNow(sid))
+        assertEquals(2101 to "No. 2101", shown(), "and the next time it's read from the start")
+    }
+
+    @Test fun hangsUpOnWhatItNoLongerNeeds() = runBlocking {
+        daily = 2100
+        withTimeout(10_000) { Net.open("$site/daily.xml") { delay(300) } }      // by then more has come in than is kept, and nobody reads it
+    }
+
+    @Test fun readsFeedsInOldCharsets() = runBlocking {
+        Net.charsetDecoder = { bytes, name -> try { String(bytes, charset(name)) } catch (e: IllegalArgumentException) { null } }
+        try {
+            for ((name, title) in listOf("ISO-8859-1" to "Café à Orléans", "windows-1251" to "Радио", "GBK" to "随机波动", "Shift_JIS" to "落語の時間", "UTF-8" to "Ünïcödé 😀")) {
+                val info = Peek.feed("$site/old.xml?" + URLEncoder.encode("$name:$title", "UTF-8"))
+                assertEquals(title, info.title)
+                assertEquals((1..2000).map { "$title$it" }, info.episodes.map { it.title }, name)
+            }
+        } finally { Net.charsetDecoder = { _, _ -> null } }
+    }
+
+    @Test fun previewsTheFeedOfAPage() = runBlocking {
+        assertEquals("Local", Peek.feed("$site/watch/with-a-feed").title)
+        assertEquals("Afterhours couldn’t find a feed or any episodes on that page.", try { Peek.feed("$site/page"); null } catch (e: FetchException) { e.message })
+        assertEquals("The site answered with an error (404).", try { Peek.feed("$site/nothing"); null } catch (e: FetchException) { e.message })
     }
 
     @Test fun keepsWhatTheListenerDoesMeanwhile() = runBlocking {

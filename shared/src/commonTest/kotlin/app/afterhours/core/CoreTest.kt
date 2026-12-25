@@ -60,6 +60,32 @@ class CoreTest {
         assertTrue(info.episodes.all { it.desc.startsWith("Some notes.\nSome notes.") && it.desc.length <= 4000 }, "only the start of the notes is kept")
     }
 
+    @Test fun readsAFeedInPiecesJustAsItReadsAllOfIt() {
+        val odd = """<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY a "b">]><!-- <rss> isn't this one > --><rss><channel><title>Tom &amp; <![CDATA[Jerry <item> ]] > ]]>again</title>
+            <item><title>1 < 2 &lt; 3 <b>so</b> <3</title><guid>a</guid><enclosure url='/1.mp3?a=1&amp;b=">"' type="audio/mpeg"/><description><!-- - -- -->Notes &#8217; here</description></item>
+            <ITEM><title>Never closed, so the rest is in it<guid>b</guid><enclosure url="/2.mp3"/></item><item><title/><enclosure url="/3.mp3"></enclosure></wrong></item>
+            <item><title>Cut short</title><enclosure url="/4.mp3"/><description>and then &am"""
+        fun tree(n: XmlNode): String = "${n.name}${n.attrs}'${n.text}'${n.children.map(::tree)}"
+        assertEquals(listOf("1 < 2 < 3 <3", "Untitled episode", "Cut short"), Feeds.parse(odd, "s", "https://x.example/").episodes.map { it.title })
+        for (text in listOf(rss, odd, "$odd<", "$odd<!--", "$odd</", "", "no markup at all", "<rss><channel>" + "words ".repeat(5000))) for (size in listOf(1, 2, 3, 7, 64, 1000)) {
+            val pieces = MiniXml.Reader()
+            text.chunked(size).forEach(pieces::read)
+            assertEquals(tree(MiniXml.parse(text)), tree(pieces.end()), "in pieces of $size: ${text.take(40)}")
+        }
+        val feed = Feeds.Reader("p-shedunnit", "https://example.com/feed.xml")
+        rss.chunked(5).forEach(feed::read)
+        assertEquals(Feeds.parse(rss, "p-shedunnit", "https://example.com/feed.xml"), feed.end())
+    }
+
+    @Test fun neverCutsALetterInTwo() {
+        val text = "Café, 随机波动 and 😀."
+        val bytes = text.encodeToByteArray()
+        for (size in 1..9) {
+            val letters = Letters("text/xml")
+            assertEquals(text, (bytes.indices step size).joinToString("") { letters.read(bytes.copyOfRange(it, minOf(it + size, bytes.size))) } + letters.rest())
+        }
+    }
+
     @Test fun notesAsPlainText() {
         assertEquals("One\nTwo & three\n\nFour", stripHtml("<div>One<br/>Two &amp; <b>three</b></p></div>\n\n\n Four"))
         assertEquals("Q & A <3 you", stripHtml("Q & A <3 you<p>"), "a stray & or < is only text")

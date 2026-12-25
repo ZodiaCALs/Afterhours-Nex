@@ -234,7 +234,7 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
     /** Whether there's a connection, going by the feeds of shows that have been found already. */
     private suspend fun connected(): Boolean =
         _shows.value.filter { it.status == "ready" && it.source == "rss" && it.feedUrl.startsWith("http") }.shuffled().take(2).any { s ->
-            try { Net.fetch(s.feedUrl, etag = marks.value[s.sid]?.etag.orEmpty(), modified = marks.value[s.sid]?.modified.orEmpty()); true } catch (e: NoAnswer) { false } catch (e: FetchException) { true }
+            try { Net.open(s.feedUrl) { true } } catch (e: NoAnswer) { false } catch (e: FetchException) { true }
         }
 
     /** What Apple's directory has for [term]; null when it doesn't answer. */
@@ -342,18 +342,14 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
     private suspend fun readFeed(sid: String) {
         val show = show(sid) ?: return
         val last = marks.value[sid]?.takeIf { it.url == show.feedUrl && !_episodes.value[sid].isNullOrEmpty() }
-        val f = Net.fetch(show.feedUrl, etag = last?.etag.orEmpty(), modified = last?.modified.orEmpty())
+        val fresh = Feeds.refresh(show.feedUrl, sid, last, SOME)
         if (show(sid).let { it?.source != show.source || it.feedUrl != show.feedUrl }) return      // it was removed meanwhile, or given another source
-        if (f.unchanged) return
-        val hash = f.bytes.contentHashCode()
-        val now = FeedMark(show.feedUrl, f.etag, f.modified, hash, Clock.now())
-        if (hash == last?.hash) { mark(sid) { now }; return }   // some sites always send the whole feed: at least it needn't be read again
-        val info = Feeds.parse(f.text, sid, f.finalUrl)
+        val info = fresh.info ?: return mark(sid) { fresh.mark }
         if (info.episodes.isEmpty()) throw FetchException("This feed has no playable episodes.")
         alter(sid) { it.copy(title = it.title.ifBlank { info.title }, author = it.author.ifBlank { info.author }, image = it.image.ifBlank { info.image },
             description = info.description.ifBlank { it.description }, link = it.link.ifBlank { info.link }) }
         setEpisodes(sid, info.episodes)
-        mark(sid) { now }
+        mark(sid) { fresh.mark }
     }
 
     private fun mark(sid: String, change: (FeedMark) -> FeedMark) {
@@ -436,12 +432,11 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         val c = Video.without(url) { Crawler.crawl(url, "", stableId("u-", url)) }
         if (c.source == "rss") {
             byFeed(c.feedUrl)?.let { return it }
-            val f = Net.fetch(c.feedUrl)
-            val sid = stableId("u-", f.finalUrl)
-            byFeed(f.finalUrl)?.let { return it }
-            val info = Feeds.parse(f.text, sid, f.finalUrl)
+            val sid = stableId("u-", c.feedUrl)
+            val info = Feeds.fetch(c.feedUrl, sid, SOME)
+            byFeed(c.feedUrl)?.let { return it }         // added twice in a row
             if (info.episodes.isEmpty()) throw FetchException("This feed has no playable episodes.")
-            val s = Show(sid = sid, title = info.title.ifBlank { "Untitled show" }, author = info.author, image = info.image, feedUrl = f.finalUrl,
+            val s = Show(sid = sid, title = info.title.ifBlank { "Untitled show" }, author = info.author, image = info.image, feedUrl = c.feedUrl,
                 description = info.description, link = info.link, addedAt = Clock.now())
             _shows.update { it + s }
             saveShows()
@@ -596,6 +591,7 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
     }
 
     private companion object {
-        const val NOTES = 1000                       // characters of an episode's notes kept on the shelf
+        const val NOTES = 1000                       // characters of an episode's notes kept on the shelf…
+        const val SOME = NOTES + 3                   // …and read from its feed, so it shows when there's more
     }
 }

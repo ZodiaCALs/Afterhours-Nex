@@ -49,6 +49,7 @@ These help on Windows, macOS and Linux as well. The Android app is also a fifth 
 - **Importing your shows no longer doubles any.** The poster shows still being looked for take their feeds from your list instead.
 - **Clearing the episode lists** in Settings › Storage leaves the audio you've imported alone.
 - **Losing the connection while your shelf is being set up,** or leaving the app meanwhile, no longer marks shows as not found. It waits, and carries on by itself once the connection is back.
+- **Shows with thousands of episodes** can be added by link, however long their feed is, and no longer close the app on tablets with little memory. Feeds are read bit by bit now, as they come in.
 - **A file that can't be opened or saved** is only a message now. It used to close the app.
 - **Starting a video pauses the episode you were in.** It used to play on, under the video's name, until the video's sound had arrived.
 

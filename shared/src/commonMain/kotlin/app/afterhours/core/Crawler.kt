@@ -18,11 +18,11 @@ object Crawler {
     private val GUESSES = listOf("feed", "feed/podcast", "podcast/feed", "rss", "rss.xml", "feed.xml", "podcast.xml", "index.xml", "?format=rss")
 
     suspend fun crawl(url: String, hint: String, sid: String): Crawled {
-        val page = Net.fetch(url, 4 shl 20)
+        val page = Net.fetch(url, 4 shl 20, Feeds::hasAudio)
         val html = page.text
         val base = page.finalUrl
         if (Feeds.looksLikeFeed(html)) {
-            if (!html.contains("<enclosure", ignoreCase = true)) throw FetchException("That feed has no audio episodes.")
+            if (!Feeds.hasAudio(html)) throw FetchException("That feed has no audio episodes.")
             return Crawled("rss", base, base, "", "", "", emptyList())
         }
         val meta = metas(html)
@@ -49,7 +49,7 @@ object Crawler {
             for (e in more.filterNotNull()) if (seen.add(e.url)) episodes.add(e)
         }
         if (episodes.isEmpty()) {
-            Net.fetch(base, 4 shl 20)                    // did the connection go meanwhile? Then that's what there is to say
+            Net.open(base) { }                           // did the connection go meanwhile? Then that's what there is to say
             throw FetchException("Afterhours couldn’t find a feed or any episodes on that page.")
         }
         return Crawled("web", "", base, siteTitle, image, description, episodes.take(200))
@@ -66,9 +66,9 @@ object Crawler {
         val tried = LinkedHashSet<String>()
         for (c in candidates) {
             if (!c.startsWith("http") || !tried.add(c) || tried.size > 14) continue
-            val f = try { Net.fetch(c, 2 shl 20) } catch (e: FetchException) { continue }
+            val f = try { Net.fetch(c, 2 shl 20, Feeds::hasAudio) } catch (e: FetchException) { continue }
             val t = f.text
-            if (!Feeds.looksLikeFeed(t) || !t.contains("<enclosure", ignoreCase = true)) continue
+            if (!Feeds.hasAudio(t)) continue
             if (wants != null) {
                 val title = clean(Regex("(?is)<title[^>]*>(.*?)</title>").find(t.replace(Regex("(?is)<image\\b.*?</image>"), ""))?.groupValues?.get(1))
                 if (wants.none { it.isNotBlank() && related(title, it) }) continue

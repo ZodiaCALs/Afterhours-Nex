@@ -141,8 +141,7 @@ object Peek {
         val sid = stableId("p-", url)
         if (Video.handles(url)) return@withContext Video.bridge!!.feed(url, sid).let { it.copy(episodes = it.episodes.distinctBy { v -> v.id }) }
         val address = Links.appleId(url)?.let { id -> (Apple.lookup(id) ?: throw FetchException("Apple doesn’t list a public feed for that show.")).feedUrl } ?: url
-        val f = Net.fetch(address)
-        val info = if (Feeds.looksLikeFeed(f.text)) Feeds.parse(f.text, sid, f.finalUrl) else website(address, sid)
+        val info = try { Feeds.fetch(address, sid) } catch (e: Feeds.NotAFeed) { website(address, sid) }
         if (info.episodes.isEmpty()) throw FetchException("This feed has no playable episodes.")
         info.copy(episodes = info.episodes.distinctBy { it.id }.map { it.copy(image = it.image.ifBlank { info.image }) })
     }
@@ -151,7 +150,6 @@ object Peek {
     private suspend fun website(url: String, sid: String): FeedInfo {
         val c = Video.without(url) { Crawler.crawl(url, "", sid) }
         if (c.source != "rss") return FeedInfo(c.title.ifBlank { hostOf(c.pageUrl) }, "", c.image, c.description, c.pageUrl, c.episodes)
-        val f = Net.fetch(c.feedUrl)
-        return Feeds.parse(f.text, sid, f.finalUrl)
+        return Feeds.fetch(c.feedUrl, sid)
     }
 }
