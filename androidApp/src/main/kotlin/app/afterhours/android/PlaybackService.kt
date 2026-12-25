@@ -1,11 +1,14 @@
 package app.afterhours.android
 
+import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.core.content.IntentCompat
@@ -115,6 +118,24 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
+    /**
+     * Before Android 12, any button on headphones starts this service while nothing is loaded, and Android ends the app unless that puts
+     * up a notification within seconds. Play has the media controls to show, once it has found its episode. This keeps their place until
+     * then, and is gone at once for the other buttons, which have nothing to do yet.
+     */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val key = intent?.takeIf { Build.VERSION.SDK_INT < Build.VERSION_CODES.S && session?.player?.mediaItemCount == 0 }?.key
+        if (key != null) {
+            val channel = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
+            Util.ensureNotificationChannel(getSystemService(NotificationManager::class.java), channel, getString(R.string.playing))
+            val sign = Notification.Builder(this, channel).setSmallIcon(R.drawable.ic_playing).setVisibility(Notification.VISIBILITY_SECRET).build()
+            startForeground(DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID, sign)
+        }
+        val answer = super.onStartCommand(intent, flags, startId)
+        if (key != null && !(key.keyCode in PLAY && canCarryOn)) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+        return answer
+    }
+
     override fun onDestroy() {
         session?.run {
             player.release()
@@ -134,7 +155,7 @@ class PlaybackService : MediaSessionService() {
 
         /** "Next" and "previous" on headphones and in cars skip a little way, which suits talk better than changing episode. */
         override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent): Boolean {
-            val key = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) ?: return false
+            val key = intent.key ?: return false
             val skip = when (key.keyCode) { KeyEvent.KEYCODE_MEDIA_NEXT -> session.player::seekForward; KeyEvent.KEYCODE_MEDIA_PREVIOUS -> session.player::seekBack; else -> return false }
             if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0 && session.player.skippable) skip()
             return true
@@ -157,11 +178,17 @@ class PlaybackService : MediaSessionService() {
 /** Whether what's on can be skipped through. An episode can, even before it has loaded; most live stations can't. */
 private val Player.skippable get() = currentMediaItem?.mediaMetadata?.mediaType != MediaMetadata.MEDIA_TYPE_RADIO_STATION || isCommandAvailable(Player.COMMAND_SEEK_BACK)
 
+/** The button that was pressed, on headphones or in a car. */
+private val Intent.key: KeyEvent? get() = IntentCompat.getParcelableExtra(this, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+private val PLAY = setOf(KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK)
+
+/** Whether there's something for Play to carry on with while the app is closed. A video needs its window. */
+private val Context.canCarryOn: Boolean get() = afterhours.core.library.lineup().now?.let { !Video.handles(it.url) } == true
+
 /** Starts [PlaybackService] when Play is pressed on headphones or in Android's media controls, if there's something to carry on with. */
 @OptIn(UnstableApi::class)
 class PlayButtonReceiver : MediaButtonReceiver() {
-    override fun shouldStartForegroundService(context: Context, intent: Intent): Boolean =
-        context.afterhours.core.library.lineup().now?.let { !Video.handles(it.url) } == true
+    override fun shouldStartForegroundService(context: Context, intent: Intent): Boolean = context.canCarryOn
 }
 
 /**
