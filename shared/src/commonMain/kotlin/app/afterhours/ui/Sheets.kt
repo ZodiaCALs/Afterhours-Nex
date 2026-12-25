@@ -12,6 +12,8 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -115,29 +117,35 @@ private fun Presented(app: AppState, m: Modal, narrow: Boolean) {
         if (m.open) m.level.animateTo(1f, if (m.question) tween(240, easing = Motion.EaseOut) else spring(dampingRatio = 0.92f, stiffness = 300f))
         else { focus.clearFocus(); m.level.animateTo(0f, tween(if (m.question) 160 else 260, easing = if (m.question) Motion.EaseStd else Motion.EaseIn)); app.modals.remove(m) }
     }
-    Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = 0.34f * m.level.value.coerceIn(0f, 1f))) }
+    BoxWithConstraints(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = 0.34f * m.level.value.coerceIn(0f, 1f))) }
         .pointerInput(m) { detectTapGestures { if (m.open && !m.question) m.dismiss() } }) {
+        val low = maxHeight < 640.dp                 // as on a phone held sideways, where the keyboard leaves little room
         val space = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(if (narrow && !m.question) WindowInsetsSides.Horizontal + WindowInsetsSides.Top else WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical))
         val card = Modifier.pointerInput(Unit) { detectTapGestures { focus.clearFocus() } }.semantics { paneTitle = m.title; dismiss { m.dismiss(); true } }
-        if (m.question) Box(space, contentAlignment = Alignment.Center) { QuestionCard(m, card) }
-        else BoxWithConstraints(space, contentAlignment = if (narrow) Alignment.BottomCenter else Alignment.Center) { SheetCard(m, card, narrow, maxHeight * if (narrow) 0.94f else 0.9f) }
+        BoxWithConstraints(space, contentAlignment = if (narrow && !m.question) Alignment.BottomCenter else Alignment.Center) {
+            if (m.question) QuestionCard(m, card, low, minOf(if (low) 460.dp else 330.dp, maxWidth - 40.dp)) else SheetCard(m, card, narrow, maxHeight * if (narrow) 0.94f else 0.9f)
+        }
     }
 }
 
+/** The card a question is on. In a [low] window it's a wide one, so that its answers fit side by side, and leaves less air around everything. */
 @Composable
-private fun QuestionCard(m: Modal, card: Modifier) {
+private fun QuestionCard(m: Modal, card: Modifier, low: Boolean, width: Dp) {
     val shape = RoundedCornerShape(30.dp)
-    Column(Modifier.padding(20.dp).width(330.dp).graphicsLayer {
+    val edge = if (low) 12.dp else 16.dp
+    Column(Modifier.padding(vertical = if (low) 8.dp else 20.dp).width(width).graphicsLayer {
         val t = m.level.value
         alpha = t.coerceIn(0f, 1f); val s = 1.07f - 0.07f * t; scaleX = s; scaleY = s
-    }.shadow(30.dp, shape, ambientColor = Color(0x66000000), spotColor = Color(0x66000000)).then(card).clip(shape).background(look.pop).border(0.6.dp, look.sep, shape).padding(16.dp)) {
-        Text(m.title, style = Type.headline, color = look.text, modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp))
-        m.content?.let { Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 12.dp).weight(1f, fill = false).verticalScroll(rememberScrollState()), content = it) }
-        Spacer(Modifier.height(20.dp))
+    }.shadow(30.dp, shape, ambientColor = Color(0x66000000), spotColor = Color(0x66000000)).then(card).clip(shape).background(look.pop).border(0.6.dp, look.sep, shape).padding(edge)) {
+        Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            Text(m.title, style = Type.headline, color = look.text)
+            m.content?.let { Spacer(Modifier.height(12.dp)); it() }
+        }
+        Spacer(Modifier.height(if (low) 14.dp else 20.dp))
         val answers = m.answers.filterIsInstance<Answer>()
         val cancel = Answer(tr("Cancel"), !m.busy, false) { m.dismiss() }
         val measurer = rememberTextMeasurer()
-        val half = with(LocalDensity.current) { 121.dp.toPx() }              // what a button has for its words when two share the row
+        val half = with(LocalDensity.current) { ((width - edge * 2 - 8.dp) / 2 - 24.dp).toPx() }              // what a button has for its words when two share the row
         val short = (answers + cancel).all { measurer.measure(it.text, AnswerText, maxLines = 1).size.width <= half }
         if (answers.size == 1 && short) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AnswerButton(cancel, main = false, Modifier.weight(1f)) { cancel.run() }
@@ -149,9 +157,13 @@ private fun QuestionCard(m: Modal, card: Modifier) {
     }
 }
 
-/** What's wrong with what a field has in it, said under the field. */
+/** What's wrong with what a field has in it, said under the field. Where there's little room, the rest moves up for it. */
 @Composable
-internal fun Problem(text: String) = Text(text, style = Type.cardSub, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 10.dp).semantics { liveRegion = LiveRegionMode.Polite })
+internal fun Problem(text: String) {
+    val view = remember { BringIntoViewRequester() }
+    LaunchedEffect(text) { withFrameNanos { }; view.bringIntoView() }
+    Text(text, style = Type.cardSub, color = MaterialTheme.colorScheme.error, modifier = Modifier.bringIntoViewRequester(view).padding(top = 10.dp).semantics { liveRegion = LiveRegionMode.Polite })
+}
 
 private val AnswerText get() = Type.pill.copy(fontSize = Type.headline.fontSize)
 

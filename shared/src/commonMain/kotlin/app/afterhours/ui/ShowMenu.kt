@@ -246,9 +246,9 @@ private fun SourceQuestion(app: AppState, s: Show, onDone: () -> Unit) {
         }
     }
     Question(app, tr("Change source"), tr(if (working) "Checking…" else "Use this source"), save, onDone, enabled = good, busy = working) {
-        Text(tr("Paste the show’s RSS feed or website. If there isn’t a feed, Afterhours looks through the website for episodes."), style = Type.cardSub, color = look.text2)
-        SearchBox(url, { url = it; problem = "" }, tr("RSS feed or website address"), onSubmit = save, modifier = Modifier.fillMaxWidth().padding(top = 14.dp), icon = null, height = 38.dp, focus = true)
+        SearchBox(url, { url = it; problem = "" }, tr("RSS feed or website address"), onSubmit = save, modifier = Modifier.fillMaxWidth(), icon = null, height = 38.dp, focus = true)
         if (problem.isNotEmpty()) Problem(problem)
+        else Text(tr("Paste the show’s RSS feed or website. If there isn’t a feed, Afterhours looks through the website for episodes."), style = Type.cardSub, color = look.text2, modifier = Modifier.padding(top = 10.dp))
     }
 }
 
