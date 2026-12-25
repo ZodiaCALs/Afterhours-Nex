@@ -208,7 +208,7 @@ private fun PickCard(app: AppState, pick: Pick, shows: List<Show>, modifier: Mod
             else app.open(Screen.Preview(title = pick.title, term = pick.term.ifBlank { pick.title }, country = pick.countries.firstOrNull() ?: "us", site = pick.site))
         }.padding(6.dp)) {
         var cover by remember(pick.key) { mutableStateOf(onShelf?.image?.ifBlank { null } ?: Covers.cached(pick.key)) }
-        LaunchedEffect(pick.key) { if (cover.isBlank()) cover = Covers.find(pick) }      // only for cards on screen; remembered after
+        LaunchedEffect(pick.key) { while (cover.isBlank()) { cover = Covers.find(pick); if (cover.isBlank()) reconnected() } }      // only for cards on screen; remembered after
         Artwork(cover, pick.title, Modifier.fillMaxWidth().aspectRatio(1f), corner = if (LocalTouch.current) 16.dp else 10.dp)
         Text(pick.title, style = Type.cardTitle, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
         Text(pick.why, style = Type.cardSub, color = look.text2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
@@ -482,10 +482,12 @@ class Finder {
         val mine = ++turn
         job?.cancel()
         busy = true; error = null
+        val link = Links.tidy(term)
+        val address = link.startsWith("http://") || link.startsWith("https://")
         job = app.scope.launch {
+            var later = false
             try {
-                val link = Links.tidy(term)
-                if (link.startsWith("http://") || link.startsWith("https://")) {
+                if (address) {
                     val s = app.library.addByLink(link)
                     app.say(tr("Added ${s.title} to your library."))
                     app.open(Screen.ShowPage(s.sid))
@@ -498,9 +500,11 @@ class Finder {
                 }
             } catch (e: FetchException) {
                 error = tr(e.message ?: "Couldn’t add that show.")
+                later = e is NoAnswer && !address
             } finally {
                 if (mine == turn) busy = false
             }
+            if (later) { reconnected(); run(app, term) }         // the same words again, once the connection is back
         }
     }
 
