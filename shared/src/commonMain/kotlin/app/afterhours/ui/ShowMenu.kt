@@ -233,20 +233,22 @@ private fun SourceQuestion(app: AppState, s: Show, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     var url by remember { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf("") }
     val good = url.trim().startsWith("http")
     val save = {
         if (good && !working) {
-            working = true
+            working = true; problem = ""
             scope.launch {
                 val err = app.library.changeSource(s.sid, url.trim())
                 working = false
-                if (err == null) { onDone(); app.say(tr("${s.title} now has a new source.")) } else app.say(tr(err))
+                if (err == null) { onDone(); app.say(tr("${s.title} now has a new source.")) } else problem = tr(err)
             }
         }
     }
     Question(app, tr("Change source"), tr(if (working) "Checking…" else "Use this source"), save, onDone, enabled = good, busy = working) {
         Text(tr("Paste the show’s RSS feed or website. If there isn’t a feed, Afterhours looks through the website for episodes."), style = Type.cardSub, color = look.text2)
-        SearchBox(url, { url = it }, tr("RSS feed or website address"), onSubmit = save, modifier = Modifier.fillMaxWidth().padding(top = 14.dp), icon = null, height = 38.dp, focus = true)
+        SearchBox(url, { url = it; problem = "" }, tr("RSS feed or website address"), onSubmit = save, modifier = Modifier.fillMaxWidth().padding(top = 14.dp), icon = null, height = 38.dp, focus = true)
+        if (problem.isNotEmpty()) Problem(problem)
     }
 }
 

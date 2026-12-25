@@ -238,15 +238,15 @@ private fun PickCard(app: AppState, pick: Pick, shows: List<Show>, modifier: Mod
     }
 }
 
-/** A show from a link: a feed, an Apple Podcasts page or a website. Says how it went, and calls [onAdded] once it's on the shelf. */
-private suspend fun AppState.addShow(url: String, onAdded: () -> Unit) {
+/** A show from a link: a feed, an Apple Podcasts page or a website. Calls [onAdded] once it's on the shelf, or [onProblem] with what went wrong. */
+private suspend fun AppState.addShow(url: String, onProblem: (String) -> Unit = { say(it) }, onAdded: () -> Unit) {
     try {
         val s = library.addByLink(url)
         onAdded()
         say(tr("Added ${s.title} to your library."))
         open(Screen.ShowPage(s.sid))
     } catch (e: FetchException) {
-        say(tr(e.message ?: "Couldn’t add that show."))
+        onProblem(tr(e.message ?: "Couldn’t add that show."))
     }
 }
 
@@ -343,11 +343,13 @@ fun AddByLink(app: AppState, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     var link by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf("") }
     val url = Links.tidy(link.trim())
-    val add = { if (url.startsWith("http") && !busy) { busy = true; scope.launch { try { app.addShow(url, onDone) } finally { busy = false } } } }
+    val add = { if (url.startsWith("http") && !busy) { busy = true; problem = ""; scope.launch { try { app.addShow(url, { problem = it }, onDone) } finally { busy = false } } } }
     Sheet(app, tr("Add a show"), tr(if (busy) "Adding…" else "Add"), add, onDone, enabled = url.startsWith("http") && !busy) {
-        SearchBox(link, { link = it }, tr("Paste a feed or Apple Podcasts link"), onSubmit = add, modifier = Modifier.fillMaxWidth(), icon = WebIcons.Link, focus = true, link = true)
-        Text(tr("A podcast’s RSS feed, its page in Apple Podcasts, or its website all work."), style = Type.cardSub, color = look.text2, modifier = Modifier.padding(top = 10.dp))
+        SearchBox(link, { link = it; problem = "" }, tr("Paste a feed or Apple Podcasts link"), onSubmit = add, modifier = Modifier.fillMaxWidth(), icon = WebIcons.Link, focus = true, link = true)
+        if (problem.isNotEmpty()) Problem(problem)
+        else Text(tr("A podcast’s RSS feed, its page in Apple Podcasts, or its website all work."), style = Type.cardSub, color = look.text2, modifier = Modifier.padding(top = 10.dp))
         if (busy) CompositionLocalProvider(LocalGutter provides 0.dp) { Busy(6.dp) }
     }
 }

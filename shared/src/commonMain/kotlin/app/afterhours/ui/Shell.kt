@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import app.afterhours.core.tr
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -155,13 +156,20 @@ private fun BoxScope.Window(app: AppState, room: Room, width: Dp, sidebar: Boole
             Modifier.offset { IntOffset(((out.value - 1f) * (panelPx + left.toPx() + 30.dp.toPx())).roundToInt(), 0) }.padding(start = left + EDGE, top = EDGE, bottom = if (buttons) bottom + GAP else EDGE).width(panel).fillMaxHeight())
     }
     NowPlayingSheet(app, curtain)
-    // at the bottom, but over Now Playing at the top, clear of its buttons
-    SnackbarHost(app.snackbar, if (app.nowPlaying) Modifier.align(Alignment.TopCenter).padding(top = top + if (room == Room.Narrow) BAR else 0.dp)
-        else Modifier.align(Alignment.BottomCenter).padding(start = side, bottom = low)) { data -> GlassSnackbar(data) }
+    Messages(app, top + if (room == Room.Narrow) BAR else 0.dp, side, low)
     ShowQuestions(app)
     Menus(app)
     Modals(app, narrow = room == Room.Narrow)
     ShortcutCard(app, Modifier.align(Alignment.Center))
+}
+
+/** Messages come at the bottom, above the keyboard; but at the top over Now Playing or a sheet, clear of its buttons. */
+@Composable
+private fun BoxScope.Messages(app: AppState, top: Dp, side: Dp, low: Dp) {
+    val sheet = app.modals.any { it.open }
+    SnackbarHost(app.snackbar, if (sheet || app.nowPlaying) Modifier.align(Alignment.TopCenter).zIndex(if (sheet) 1f else 0f).padding(top = top)
+        else Modifier.align(Alignment.BottomCenter).padding(start = side)
+            .windowInsetsPadding(WindowInsets.ime.only(WindowInsetsSides.Bottom).add(WindowInsets(bottom = GAP)).union(WindowInsets(bottom = low)))) { data -> GlassSnackbar(data) }
 }
 
 /** Leaves something out of the picture, without forgetting any of it, for as long as something else covers it. */
