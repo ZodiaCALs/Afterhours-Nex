@@ -99,7 +99,7 @@ def crashes(tag):
 def used(tag, who=PKG):
     """How much memory something uses of what Android lets it have."""
     p = shell("pidof " + who).strip().split(" ")[0]; q = "grep -aE '^(Heap: |Total memory|Max memory)'"; o = shell("debuggerd -j %s 2>/dev/null | %s" % (p, q)) if p else ""
-    if p and "Max" not in o: shell("kill -3 " + p); nap(3); o = shell("cat $(ls -t /data/anr/* | head -1) | %s | tail -3" % q)
+    if p and "Max" not in o: shell("kill -3 " + p); nap(3); o = shell("f=$(ls -t /data/anr/* 2>/dev/null | head -1); [ -n \"$f\" ] && cat \"$f\" | %s | tail -3" % q) or shell("dumpsys meminfo %s | grep -E 'Dalvik Heap|TOTAL' | head -2" % p)
     say("  MEMORY of %s, %s: %s" % (who.split(".")[-1], tag, " | ".join(o.strip().split("\n")) if p else "it isn't running"))
 def again_with(limit):
     """Starts Android once more. An emulator can start before it's told how much memory an app may have, and then that's 16 MB; no tablet gives less than 80. A limit makes it a cheap one."""
@@ -339,18 +339,21 @@ def walk(whole=True):
 # ---- the same big shelf in both versions: how soon it opens, how smoothly it scrolls ----
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
-def shelf(keys):
+def shelf(keys, video=False):
     os.makedirs("shelf", exist_ok=True); os.makedirs("feeds", exist_ok=True); r = random.Random(7); now = int(time.time() * 1000); shows = []
     words = "the tide a lamp letters from every harbour and what we found there quiet machines under slow water with an old friend who listened again".split()
     line = lambda n: " ".join(r.choice(words) for _ in range(n)).capitalize() + "."
     for i in range(30):
         sid = "u-big%02d" % i; url = "http://10.0.2.2:8899/feed-%d.xml" % i; eps = []; items = []
         for j in range(400):
-            date = now - (j * 7 + i) * 86_400_000; title = "%d. %s" % (400 - j, line(6)); desc = " ".join(line(12) for _ in range(9)); guid = "%s-%d" % (sid, j); mp3 = "http://10.0.2.2:8899/a.mp3?e=" + guid
+            date = now - (j * 7 + i) * 86_400_000; title = "%d. %s" % (400 - j, line(6)); desc = " ".join(line(12) for _ in range(9)); guid = "%s-%d" % (sid, j); mp3 = "http://10.0.2.2:8899/video.mp4" if video and i + j == 0 else "http://10.0.2.2:8899/a.mp3?e=" + guid
             eps.append(dict(id="e-" + guid, sid=sid, title=title, url=mp3, date=date, duration=1800 + j, desc=desc, guid=guid))
             items.append("<item><title>%s</title><guid>%s</guid><pubDate>%s</pubDate><description>%s</description><enclosure url=\"%s\" type=\"audio/mpeg\" length=\"1\"/><itunes:duration>%d</itunes:duration></item>" % (title, guid, time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(date / 1000)), desc, mp3, 1800 + j))
         name = "Show %02d %s" % (i + 1, line(2)[:-1]); shows.append(dict(sid=sid, title=name, author="Nobody in particular", feedUrl=url, description=line(20), addedAt=now)); json.dump(eps, open("shelf/eps-%s.json" % sid, "w"))
         open("feeds/feed-%d.xml" % i, "w").write('<?xml version="1.0"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>%s</title><description>x</description>%s</channel></rss>' % (name, "".join(items)))
+    if video:       # five minutes of a sharp one: 1 MB a second
+        subprocess.run("ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=s=1280x720:r=30,noise=alls=60:allf=t -f lavfi -i sine=440:sample_rate=44100 -t 12 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 60 -b:v 8M -minrate 8M -maxrate 8M -bufsize 4M -c:a aac -b:a 128k -ac 1 clip.mp4 && ffmpeg -hide_banner -loglevel error -y -stream_loop 24 -i clip.mp4 -c copy -movflags +faststart feeds/video.mp4", shell=True)
+        say("  a video of %.0f MB" % (os.path.getsize("feeds/video.mp4") / 1e6))
     json.dump(shows, open("shelf/shows.json", "w")); json.dump(keys, open("shelf/removed.json", "w"))
     json.dump({"e-u-big%02d-%d" % (i, j): dict(t=400 + j, d=1800 + j, at=now - j * 1000, done=j > 2) for i in range(30) for j in range(40)}, open("shelf/progress.json", "w"))
     json.dump(dict(intro=False, introSeen=True, theme="light", autoCaptions=False, checkUpdates=False), open("shelf/settings.json", "w"))
@@ -482,9 +485,13 @@ def bench(keys):
 
 def big(keys):
     """A shelf of 12,000 episodes: opened, looked through for new ones, gone through, and searched."""
-    shelf(keys); w, h, dw, dh = screen(); u = w / dw; install(NEW); shell("pm grant %s android.permission.POST_NOTIFICATIONS 2>/dev/null" % PKG); start(8); fill(); sh("logcat", "-c")
+    shelf(keys, True); w, h, dw, dh = screen(); u = w / dw; install(NEW); shell("pm grant %s android.permission.POST_NOTIFICATIONS 2>/dev/null" % PKG); start(8); fill(); sh("logcat", "-c")
     opens("a big shelf", 4); nap(75); shot("k1-home"); texts(30); crashes("a big shelf, 80 s after it opened")
     scrolls("a big shelf"); crashes("a show with 400 episodes")
+    # a video podcast, of which only the sound is played
+    start(3); go("Library", 2); tap("Show 01", part=True, where=lambda b: b[2] < w * 0.34, then=3); tap("Latest episode", part=True, then=2)
+    for i in range(6): nap(15); say("  the video:", re.sub(r", actions.*", "", media())); used("%d s of a video" % (15 * i + 17))
+    b = find("Forward 30 seconds", last=True); [press(b, 3) for _ in range(2)] if b else say("  no button to skip with"); nap(10); say("  after two skips:", re.sub(r", actions.*", "", media())); shot("k1-video"); crashes("a video podcast"); key(127, 2)
     for i in range(2, 9):
         if tap("Show %02d" % i, part=True, where=lambda b: b[2] < w * 0.34, then=2.5): [(shell("input swipe %d %d %d %d 110" % (w * 0.62, h * 0.8, w * 0.62, h * 0.25)), nap(0.5)) for _ in range(6)]
     shot("k2-eight-shows"); crashes("eight shows one after another")
@@ -583,8 +590,18 @@ def links():
     turn(0); go("Search", 2.5); write("lighthouse"); key(66, 9); say("  the keyboard after a search:", keyboard()); b = find("Add"); say("  an Add button:", b); shell("input tap %d %d" % ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)) if b else None; nap(0.8); shot("h5-added"); texts(40)
     crashes("links"); shell("settings put secure show_ime_with_hard_keyboard 0")
 
+def lengthy(feed="feeds.simplecast.com/54nAGcIl"):
+    """A daily show whose feed is 20 MB: previewed, added by link, looked at again, and there after a restart."""
+    w, h, dw, dh = screen(); x = w * (0.66 if dw >= 840 else 0.5); stored = lambda: say("  kept:", shell("ls -l /data/data/%s/files/afterhours | grep eps- | sort -k5 -n | tail -1" % PKG).strip())
+    shell("am force-stop " + PKG); start(6); used("before the long feed"); shell("am start -a android.intent.action.VIEW -d 'feed://%s' %s" % (feed, PKG)); nap(14); shot("l1-long-preview"); texts(10); used("the long feed, previewed"); crashes("the long feed, previewed")
+    shell("am force-stop " + PKG); start(4); go("Library", 3)
+    if tap("Add a show", part=True, last=True, then=1.5) and tap("Add from a link…", then=3):
+        b = next((box(n) for n in nodes() if n.get("class", "").endswith("EditText")), None); press(b, 1.5) if b else say("  no field"); shell("input text 'https://%s'" % feed); nap(1.5); tap("Add", last=True, then=14)
+    shot("l2-long-added"); texts(10); used("the long feed, added"); stored(); shell("input swipe %d %d %d %d 500" % (x, h * 0.3, x, h * 0.8)); nap(10); used("the long feed, looked at again")
+    [(shell("input swipe %d %d %d %d 110" % (x, h * 0.8, x, h * 0.25)), nap(0.6)) for _ in range(8)]; shot("l3-long-further-down"); shell("am force-stop " + PKG); say(start(5)); used("with the long feed on the shelf"); stored(); crashes("the long feed, added")
+
 ready(); API = int(shell("getprop ro.build.version.sdk"))
-if what == "last": walk(False); links()
+if what == "last": walk(False); links(); lengthy()
 elif what == "big": big(re.findall(r'"key"\s*:\s*"([^"]+)"', open("shared/src/commonMain/kotlin/app/afterhours/core/CatalogData.kt").read()))
 elif what == "starts": starts()
 elif what == "again": again()
