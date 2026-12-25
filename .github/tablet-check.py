@@ -517,8 +517,33 @@ def starts(rounds=14):
         if i % 3 == 1: shut(other.split("/")[0]); timed("%d the other, offline" % i, other)
         shut(PKG); timed("%d ours again" % i, ACT); crashes("round %d" % i)
 
+def links():
+    """Links that come to nothing, with Android's own keyboard up: what's wrong has to be where it can be read."""
+    shell("settings put secure show_ime_with_hard_keyboard 1"); w, h, dw, dh = screen(); big = dw >= 840; nothing = "Afterhours couldn’t find a feed or any episodes on that page."
+    def keyboard(): return " ".join(shell("dumpsys window | grep -iE 'type=ime|ITYPE_IME' | head -2; dumpsys window InputMethod | grep -oE '(mGivenContentInsets|contentInsets)=[^ ]+' | head -2; dumpsys input_method | grep -oE 'mInputShown=[a-z]+' | head -1").split())[:420]
+    def write(s, clear=False):
+        b = next((box(n) for n in nodes() if n.get("class", "").endswith("EditText")), None)
+        press(b, 1.5) if b else say("  no field"); shell("input text '%s'" % s); nap(1.5)
+    def tried(tag, button):
+        write("https://example.com/"); shot(tag + "-typed"); say("  the keyboard:", keyboard()); tap(button, last=True, then=1); b = None
+        for _ in range(12):
+            b = find(nothing)
+            if b: break
+            nap(2.5)
+        shot(tag); say("SAID    %s: %s, on a screen of %d x %d; the keyboard: %s" % (tag, b, w, h, keyboard()))
+    shell("am force-stop " + PKG); start(4); go("Library", 3)
+    if tap("Add a show", part=True, last=True, then=1.5) and tap("Add from a link…", then=3):
+        tried("h1-add-by-link", "Add"); shell("input text x"); nap(1.5); say("CHANGED it's gone:", find(nothing) is None); shot("h2-changed"); tap("Cancel", then=2)
+    if big: b = find("Your shows", where=lambda b: b[2] < w * 0.32); shell("input tap %d %d" % (b[0] + 90, b[3] + 34 * w / dw)) if b else None
+    else: shell("input tap %d %d" % (w * 0.27, h * 0.36))
+    nap(4)
+    if tap("More", last=True, then=1.8) and tap("Change source…", then=3): tried("h3-source", "Use this source"); tap("Cancel", last=True, then=2)
+    shot("h4-after"); texts(20); go("Search", 2.5); write("lighthouse"); key(66, 9); say("  the keyboard after a search:", keyboard()); b = find("Add"); say("  an Add button:", b); shell("input tap %d %d" % ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)) if b else None; nap(0.8); shot("h5-added"); texts(40)
+    crashes("links"); shell("settings put secure show_ime_with_hard_keyboard 0")
+
 ready(); API = int(shell("getprop ro.build.version.sdk"))
-if what == "starts": starts()
+if what == "last": walk(False); links()
+elif what == "starts": starts()
 elif what == "again": again()
 elif what == "speed": bench(re.findall(r'"key"\s*:\s*"([^"]+)"', open("shared/src/commonMain/kotlin/app/afterhours/core/CatalogData.kt").read()))
 else: walk()

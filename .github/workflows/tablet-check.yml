@@ -44,22 +44,16 @@ jobs:
   look:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { what: again, api: 34, device: pixel_tablet, n: 1 }
-          - { what: again, api: 34, device: pixel_tablet, n: 2 }
-          - { what: again, api: 34, device: pixel_tablet, n: 3 }
-          - { what: again, api: 34, device: pixel_tablet, n: 4 }
-          - { what: again, api: 34, device: pixel_tablet, n: 5 }
-          - { what: again, api: 34, device: pixel_tablet, n: 6 }
-          - { what: again, api: 34, device: pixel_tablet, n: 7 }
-          - { what: again, api: 34, device: pixel_tablet, n: 8 }
-          - { what: again, api: 33, device: pixel_c, n: 9 }
-          - { what: again, api: 35, device: pixel_tablet, n: 10 }
-          - { what: again, api: 36, device: pixel_tablet, n: 11 }
+          - { what: last, api: 36, device: pixel_tablet }
+          - { what: last, api: 34, device: pixel_tablet }
+          - { what: last, api: 30, device: pixel_c }
+          - { what: last, api: 29, device: pixel_c }
+          - { what: last, api: 33, device: pixel_2 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
