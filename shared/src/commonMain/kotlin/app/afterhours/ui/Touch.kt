@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -126,7 +127,8 @@ class RubberBand : OverscrollEffect {
     private var size = Size.Zero
     private var hold = 0                             // goes up when a finger takes hold, which stops a spring that's under way
 
-    override val isInProgress: Boolean get() = pulled != rest
+    /** Whether it's on its way somewhere, which the next touch then stops. In its place, or at rest, it leaves touches to the rows. */
+    override val isInProgress: Boolean get() = pulled != rest && pulled != Offset.Zero
 
     /** The stretch for a pull of [x] in a list [length] long: UIKit's formula. */
     private fun give(x: Float, length: Float): Float = if (length <= 0f) 0f else (1f - 1f / (abs(x) * 0.55f / length + 1f)) * length * sign(x)
@@ -162,12 +164,13 @@ class RubberBand : OverscrollEffect {
 
     private class Held : CancellationException("a finger took hold")
 
-    /** Springs back to where the list rests. */
+    /** Springs back to where the list rests. Its far end has only the one place. */
     suspend fun settle(velocity: Offset = Offset.Zero) {
         val mine = ++hold
+        val to = if (pulled.y < 0f || velocity.y < 0f) Offset.Zero else rest
         try {
             withContext(Steady) {
-                animate(Offset.VectorConverter, pulled, rest, velocity, spring(dampingRatio = 1f, stiffness = 130f, visibilityThreshold = Offset(0.5f, 0.5f))) { v, _ ->
+                animate(Offset.VectorConverter, pulled, to, velocity, spring(dampingRatio = 1f, stiffness = 130f, visibilityThreshold = Offset(0.5f, 0.5f))) { v, _ ->
                     if (mine != hold) throw Held()
                     pulled = v
                 }
@@ -395,8 +398,9 @@ private fun Refresher(band: RubberBand, top: Dp, onRefresh: suspend () -> Unit) 
         }
     }
     val showing by remember { derivedStateOf { band.pulled.y > 1f } }
-    if (showing || busy) Box(Modifier.fillMaxWidth().padding(start = LocalSideSpace.current, top = top), contentAlignment = Alignment.TopCenter) {
-        Spokes(Modifier.padding(top = 14.dp).size(26.dp), look.text2, busy) { (band.pulled.y / enough).coerceIn(0f, 1f) }
+    if (showing) Box(Modifier.fillMaxWidth().padding(start = LocalSideSpace.current, top = top), contentAlignment = Alignment.TopCenter) {
+        val leaving = Modifier.graphicsLayer { if (busy) { translationY = (band.pulled.y - room).coerceAtMost(0f); alpha = (band.pulled.y / room).coerceIn(0f, 1f) } }      // with the page, when that's scrolled on
+        Spokes(leaving.padding(top = 14.dp).size(26.dp), look.text2, busy) { (band.pulled.y / enough).coerceIn(0f, 1f) }
     }
 }
 
