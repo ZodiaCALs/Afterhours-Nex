@@ -131,9 +131,9 @@ class PlaybackService : MediaSessionService() {
             val sign = Notification.Builder(this, channel).setSmallIcon(R.drawable.ic_playing).setVisibility(Notification.VISIBILITY_SECRET).build()
             startForeground(DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID, sign)
         }
-        val answer = super.onStartCommand(intent, flags, startId)
+        super.onStartCommand(intent, flags, startId)
         if (key != null && !(key.keyCode in PLAY && canCarryOn)) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
-        return answer
+        return START_NOT_STICKY                      // once Android has ended the app to have its memory, starting it again by itself would bring nothing back
     }
 
     override fun onDestroy() {
