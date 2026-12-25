@@ -51,9 +51,9 @@ jobs:
         include:
           - { what: last, api: 36, device: pixel_tablet }
           - { what: last, api: 34, device: pixel_tablet }
-          - { what: last, api: 30, device: pixel_c }
           - { what: last, api: 29, device: pixel_c }
           - { what: last, api: 33, device: pixel_2 }
+          - { what: last, api: 28, device: pixel_2 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

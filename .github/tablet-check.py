@@ -104,7 +104,7 @@ def go(name, then=2):
     n = nodes(); shut = find("Close Now Playing", among=n)
     if shut: press(shut, 1.5)
     w, h, dw, dh = screen()
-    where = (lambda b: b[2] < w * 0.32) if dw >= 840 and dh >= 480 else (lambda b: b[3] < h * 0.16) if dw >= 600 else (lambda b: b[1] > h * 0.84)
+    where = (lambda b: b[2] < w * 0.32) if dw >= 840 and dh >= 480 else (lambda b: b[3] < h * (0.16 if dh >= 500 else 0.24)) if dw >= 600 else (lambda b: b[1] > h * 0.84)
     if name == "Settings" and dw < 840: go("Listen Now"); return tap(name, then=then)
     b = find(name, where=where, among=None if shut else n)
     if b: places[(name, w, h)] = b
@@ -520,10 +520,10 @@ def starts(rounds=14):
 def bars(tag):
     """The top of a show's page at several points of a slow scroll, in one picture: the big title goes, and the small one comes."""
     w, h, dw, dh = screen(); u = w / dw; big = dw >= 600; x = w * (0.66 if big else 0.5); got = []
-    for step in ((22,) * 8 if big else (150, 40, 26, 26, 26, 26, 26, 26)):
+    for step in ((30, 24, 24, 24, 24, 24, 24, 24) if big else (190, 50, 28, 28, 28, 28, 28, 28)):
         im = Image.open(io.BytesIO(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout)).convert("RGB")
         im = im.crop((int(w * 0.25) if dw >= 840 else 0, 0, w, int((230 if big else 250) * u))); wide_ = 800 if big else 420; got.append(im.resize((wide_, im.height * wide_ // im.width), Image.LANCZOS))
-        shell("input swipe %d %d %d %d %d" % (x, h * 0.72, x, h * 0.72 - (step + 8) * u, 1300)); nap(1)
+        shell("input swipe %d %d %d %d %d" % (x, h * 0.72, x, h * 0.72 - (step + 8) * u, 380)); nap(1.4)
     n = 2 if big else 4; a, b = got[0].size; whole = Image.new("RGB", (n * (a + 8), -(-len(got) // n) * (b + 8)), (90, 90, 90)); [whole.paste(im, (i % n * (a + 8), i // n * (b + 8))) for i, im in enumerate(got)]; show(tag, whole)
 
 def links():
@@ -551,7 +551,9 @@ def links():
     else: shell("input tap %d %d" % (w * 0.27, h * 0.36))
     nap(4)
     source("h3-source"); shot("h4-after"); texts(20); bars("h4-bar"); shot("h4-scrolled")
-    turn(1); source("h6-turned"); shot("h6-after"); turn(0); go("Search", 2.5); write("lighthouse"); key(66, 9); say("  the keyboard after a search:", keyboard()); b = find("Add"); say("  an Add button:", b); shell("input tap %d %d" % ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)) if b else None; nap(0.8); shot("h5-added"); texts(40)
+    turn(1); source("h6-turned"); shot("h6-after"); go("Library", 3)
+    if tap("Add a show", part=True, last=True, then=1.5) and tap("Add from a link…", then=3): tried("h7-add-turned", "Add"); tap("Cancel", then=2)
+    turn(0); go("Search", 2.5); write("lighthouse"); key(66, 9); say("  the keyboard after a search:", keyboard()); b = find("Add"); say("  an Add button:", b); shell("input tap %d %d" % ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)) if b else None; nap(0.8); shot("h5-added"); texts(40)
     crashes("links"); shell("settings put secure show_ime_with_hard_keyboard 0")
 
 ready(); API = int(shell("getprop ro.build.version.sdk"))
