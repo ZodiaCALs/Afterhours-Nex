@@ -20,9 +20,30 @@ def shot(name):
         im = Image.open(io.BytesIO(raw)).convert("RGB")
         if im.width >= im.height and im.width > wide: im = im.resize((wide, im.height * wide // im.width), Image.LANCZOS)
         elif im.height > 1400: im = im.resize((im.width * 1400 // im.height, 1400), Image.LANCZOS)
-        b = io.BytesIO(); im.save(b, "JPEG", quality=74, optimize=True); s = base64.b64encode(b.getvalue()).decode()
-        say("PIC", name); [say(s[i:i + 6000]) for i in range(0, len(s), 6000)]; say("END", name)
+        show(name, im)
     except Exception as e: say("no picture of", name, e)
+def show(name, im):
+    b = io.BytesIO(); im.save(b, "JPEG", quality=74, optimize=True); s = base64.b64encode(b.getvalue()).decode()
+    say("PIC", name); [say(s[i:i + 6000]) for i in range(0, len(s), 6000)]; say("END", name)
+
+def film(act, secs, size=None):
+    """Films the screen while something happens: the moments that were filmed, and each as a small grey picture."""
+    shell("rm -f /sdcard/r.mp4"); p = subprocess.Popen(["adb", "shell", "screenrecord %s --bit-rate 8000000 --time-limit %d /sdcard/r.mp4" % ("--size " + size if size else "", secs)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); nap(2); act()
+    p.wait(timeout=90); nap(1); sh("pull", "/sdcard/r.mp4", "r.mp4")
+    at = [float(x.split(",")[0]) for x in subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "frame=pts_time", "-of", "csv=p=0", "r.mp4"], capture_output=True, text=True).stdout.split() if x.split(",")[0]]
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", "r.mp4", "-vf", "crop=iw:ih-24:0:16,scale=160:100,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"], capture_output=True).stdout
+    return at, [raw[i:i + 16000] for i in range(0, len(raw) - 15999, 16000)]
+def sheet(name, across, every):
+    """The film that was just made, as a sheet of small pictures."""
+    try: subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", "r.mp4", "-vf", "fps=%g,scale=300:-2,tile=%dx8:padding=4" % (every, across), "-frames:v", "1", "sheet.png"], timeout=120); show(name, Image.open("sheet.png").convert("RGB"))
+    except Exception as e: say("no sheet of", name, e)
+def lights(at, f):
+    """How light the picture was, from 0 to 255, each time that changed."""
+    out = []; was = None
+    for t, x in zip(at, f):
+        now = sum(x) // len(x)
+        if was is None or abs(now - was) > 3: out.append("%d:%d" % (t * 1000, now)); was = now
+    return " ".join(out)[:900]
 
 def key(k, then=0.6): shell("input keyevent %s" % k); nap(then)
 def dump():
@@ -107,9 +128,13 @@ def install(apk): sh("uninstall", PKG); say("install:", sh("install", "-r", apk,
 def start(then=4): o = shell("am start -W -n " + ACT); nap(then); return " ".join(o.split())
 
 # ---- used by hand, with real shows from the internet ----
+def ended(tag):
+    """Ends the app as Android does when it needs the memory: while nothing of it is on screen, and without a word to it."""
+    key(127, 2); key(3, 4); was = shell("pidof " + PKG).strip(); shell("kill -9 " + was) if was else None; nap(1.5); say("  ended", tag + ":", repr(was), "is now", repr(shell("pidof " + PKG).strip()))
 def walk():
-    install(NEW); sh("logcat", "-c"); w, h, dw, dh = screen(); big = dw >= 840
-    subprocess.Popen(["adb", "shell", "am start -W -n " + ACT], stdout=subprocess.DEVNULL); [shot("01-opening-%d" % i) for i in range(9)]; nap(5); shot("02-first-moments")
+    say(sh("root").strip()); nap(5); sh("wait-for-device"); install(NEW); sh("logcat", "-c"); w, h, dw, dh = screen(); big = dw >= 840
+    def first(): shell("am start -W -n " + ACT); nap(1); shot("01-opening"); nap(4)
+    at, f = film(first, 14, "640x400" if big else None); say("  the first opening, how light:", lights(at, f)); sheet("01-film", 6, 5); shot("02-first-moments")
     for i in range(12): nap(10); (texts(12) if i in (3, 7) else None)
     shot("03-home"); texts(80); crashes("first launch")
     go("Library", 3); shot("04-library"); names = texts(70)
@@ -130,7 +155,9 @@ def walk():
     b = find("Forward 30 seconds", last=True); say("  before +30:", media()); press(b, 3) if b else None; say("  after +30:", media())
     shell("cmd statusbar expand-notifications"); nap(2.5); shot("10-media-controls"); shell("cmd statusbar collapse"); nap(1)
     key(127, 2); say("  paused:", media()); key(4, 1.5); shot("11-back-on-the-show")
-    x = w * (0.66 if big else 0.5); r = find("Episodes", last=True); y = min((r[3] if r else h * 0.5) + 60 * u, player - 40 * u)
+    x = w * (0.66 if big else 0.5)
+    if not big: shell("input swipe %d %d %d %d 500" % (x, h * 0.62, x, h * 0.3)); nap(2)
+    r = next((b for b in (box(n) for n in nodes() if re.search(r"^(\d+ min|Playing|Paused)", n.get("text", ""))) if b[1] > h * 0.24 and b[3] < player - 20 * u and b[0] > w * (0.25 if big else 0)), None); y = (r[1] - 26 * u) if r else h * 0.5; say("  the row:", r, "touched at", int(x), int(y))
     shell("input swipe %d %d %d %d 900" % (x, y, x, y)); nap(1.6); shot("12-held"); texts(40); key(4, 1.2)
     shell("input swipe %d %d %d %d 300" % (x, y, x + 110 * u, y)); nap(1.2); shot("13-swiped"); shell("input tap %d %d" % (x + 60 * u, y)); nap(1.2); shot("13-tapped-shut")
     shell("input swipe %d %d %d %d 300" % (x, y, x + 110 * u, y)); nap(1.2)
@@ -150,12 +177,14 @@ def walk():
     if b: press(b, 9); say("  station:", media()); shot("20-station")
     b = find("Pause", last=True)
     if b: shell("input tap %d %d" % (b[0] - (250 if dw > 700 else 130) * u, (b[1] + b[3]) // 2)); nap(3); shot("20-station-playing"); say("  buttons:", [n.get("content-desc") for n in nodes() if n.get("content-desc")])
+    if tap("Close Now Playing", then=1.5) and tap("中国", then=9):
+        texts(24); b = find("Listen"); press(b, 9) if b else None; say("  a station from China:", media()); shot("20-station-china")
     go("Search", 2); b = next((box(n) for n in nodes() if n.get("class", "").endswith("EditText")), None)
     if b: press(b, 1.5); shell("input text lighthouse"); key(66, 8); shot("21-search"); texts(30)
     go("Settings", 2); shot("22-settings"); tap("Captions", then=2); shot("22-settings-captions"); crashes("the walk"); key(127)
     say(shell("dumpsys meminfo %s | grep -E 'TOTAL PSS|TOTAL  |Native Heap|Dalvik Heap|Graphics' | head -8" % PKG))
-    # the play button once the app is closed, with a station last
-    key(3, 2); shell("am kill " + PKG); nap(2); say("  closed:", repr(shell("pidof " + PKG).strip())); key(126, 9); say("  the play button, with the app closed after a station:", media()); key(127, 2); start(3); shot("22-back-after-a-station")
+    # the play button once Android has ended the app, with a station last
+    ended("after a station"); key(126, 10); say("  the play button then:", media()); shell("cmd statusbar expand-notifications"); nap(2.5); shot("22-station-controls"); shell("cmd statusbar collapse"); nap(1); key(127, 2); start(3); shot("22-back-after-a-station")
     # turned, dark, in Japanese; then closed and opened again
     go("Listen Now"); turn(1); shot("23-turned"); go("Library", 2.5); shot("23-turned-library"); tap("Pause", last=True, then=1) if "PLAYING" in media() else None
     b = find("Up Next", last=True); shell("input tap %d %d" % (w * 0.3, (b[1] + b[3]) // 2)) if b else None; nap(3); shot("23-turned-playing"); turn(0); go("Listen Now")
@@ -167,7 +196,7 @@ def walk():
     # from outside: a link, and the play button once the app is closed
     say(" ".join(shell("am start -a android.intent.action.VIEW -d 'feed://feeds.simplecast.com/54nAGcIl' " + PKG).split())); nap(12); shot("29-link"); texts(24); b = next((box(n) for n in nodes() if re.match(r"^\d+ min$", n.get("text", ""))), None)
     if b: press(b, 8); say("  an episode of the previewed show:", media()); key(127, 2)
-    key(3, 2); shell("am kill " + PKG); nap(2); say("  closed:", repr(shell("pidof " + PKG).strip())); key(126, 9); say("  the play button, with the app closed:", media()); crashes("the end"); say("running:", shell("pidof " + PKG).strip())
+    ended("after an episode"); key(126, 10); say("  the play button then:", media()); shell("cmd statusbar expand-notifications"); nap(2.5); shot("30-controls-with-the-app-closed"); shell("cmd statusbar collapse"); crashes("the end"); say("running:", shell("pidof " + PKG).strip())
 
 # ---- the same big shelf in both versions: how soon it opens, how smoothly it scrolls ----
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -203,17 +232,14 @@ def seen(label, n):
     """How long from the tap until the page is all there, and until it first shows something of its own: from a film of the screen."""
     whole, first = [], []
     for k in range(n):
-        shell("am force-stop " + PKG); key(3, 3); film = subprocess.Popen(["adb", "shell", "screenrecord --size 640x400 --bit-rate 6000000 --time-limit 9 /sdcard/r.mp4"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); nap(2)
-        shell("am start -n " + ACT); film.wait(timeout=60); nap(1); sh("pull", "/sdcard/r.mp4", "r.mp4")
-        at = [float(x.split(",")[0]) for x in subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "frame=pts_time", "-of", "csv=p=0", "r.mp4"], capture_output=True, text=True).stdout.split() if x.split(",")[0]]
-        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", "r.mp4", "-vf", "crop=iw:ih-24:0:16,scale=160:100,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"], capture_output=True).stdout; f = [raw[i:i + 16000] for i in range(0, len(raw) - 15999, 16000)]
+        shell("am force-stop " + PKG); key(3, 3); at, f = film(lambda: shell("am start -n " + ACT), 9, "640x400")
         if len(f) < 3 or len(at) < len(f): say("    no film:", len(f), len(at)); continue
         off = lambda a, b: sum(abs(x - y) > 14 for x, y in zip(a, b)) / 160.0        # the share of the picture that's different, in percent
         was = [off(x, f[0]) for x in f]; end = [off(x, f[-1]) for x in f]; go_ = next((t for t, x in zip(at, was) if x > 2), None); last = max((i for i, x in enumerate(end) if x >= 1.5), default=-1) + 1
         done = at[last] if last < len(f) else None; mid = next((t for t, a, b in zip(at, was, end) if b < 25 and a > 2), None)
         if go_ is None or done is None: say("    unclear film"); continue
         whole.append(round((done - go_) * 1000)); first.append(round((mid - go_) * 1000)) if mid else None
-        if k == 0: say("    film, share still different from the end:", " ".join("%d:%d" % ((t - go_) * 1000, x) for t, x in zip(at, end) if t >= go_)[:900])
+        if k == 0: say("    film, share still different from the end:", " ".join("%d:%d" % ((t - go_) * 1000, x) for t, x in zip(at, end) if t >= go_)[:900]); say("    how light:", lights(at, f)); sheet("film-" + label.replace(" ", "-"), 6, 6)
     whole.sort(); first.sort(); say("SEEN    %-24s all there after %s ms of %s; most of it after %s ms of %s" % (label, whole[len(whole) // 2] if whole else "?", whole, first[len(first) // 2] if first else "?", first))
 
 # ---- where the time goes as the app opens ----
@@ -269,6 +295,9 @@ def traced(label, cls, met):
     shell("rm -f /data/local/tmp/s.trace; am start -W --start-profiler /data/local/tmp/s.trace --sampling 1000 -n " + ACT, t=120); nap(7); shell("am profile stop " + PKG); nap(4); sh("pull", "/data/local/tmp/s.trace", "s.trace")
     try: sampled("s.trace", label, cls, met)
     except Exception as e: say("  no sampled record:", repr(e), shell("ls -l /data/local/tmp/"))
+    for k in range(5): system(label, k == 0, cls)
+def system(label, whole, cls):
+    """How much the app's own threads did before its first frame, by Android's own record of what ran when."""
     shell("am force-stop " + PKG); nap(2); shell("rm -f /data/misc/perfetto-traces/s; perfetto --background -o /data/misc/perfetto-traces/s -t 9s -b 64mb --app %s sched freq gfx view wm am dalvik res ss" % PKG); nap(1.5); shell("am start -W -n " + ACT); nap(10); sh("pull", "/data/misc/perfetto-traces/s", "s.pftrace")
     if not os.path.exists("trace_processor"): subprocess.run("curl -sL -o trace_processor https://get.perfetto.dev/trace_processor && chmod +x trace_processor", shell=True)
     q = """CREATE TABLE app AS SELECT p.upid AS upid, IFNULL(p.start_ts, (SELECT MIN(s.ts) FROM slice s JOIN thread_track t ON s.track_id = t.id JOIN thread h USING (utid) WHERE h.upid = p.upid)) AS t0 FROM process p WHERE p.name LIKE '%afterhoursnex' OR p.upid IN (SELECT upid FROM thread WHERE name LIKE '%afterhoursnex') ORDER BY 2 DESC LIMIT 1;
@@ -279,7 +308,7 @@ UNION ALL SELECT * FROM (SELECT 'main thread ' || s.state || IFNULL(' io' || s.i
 UNION ALL SELECT * FROM (SELECT 'busy ' || IFNULL(h.name, '?'), SUM(s.dur) / 1e6, 'until then' FROM sched s JOIN thread h USING (utid) JOIN app USING (upid) WHERE s.ts < (SELECT t FROM first) GROUP BY h.utid ORDER BY 2 DESC LIMIT 16)
 UNION ALL SELECT * FROM (SELECT 'main ' || at, dur / 1e6, SUBSTR('..............', 1, depth) || name FROM ts WHERE main AND dur > 6e6 AND depth < 12 AND ts < (SELECT t FROM first) + 1.5e9 ORDER BY ts)
 UNION ALL SELECT * FROM (SELECT 'render ' || at, dur / 1e6, SUBSTR('..............', 1, depth) || name FROM ts WHERE thread = 'RenderThread' AND dur > 9e6 AND depth < 5 AND ts < (SELECT t FROM first) + 1.5e9 ORDER BY ts);"""
-    open("q.sql", "w").write(q); o = subprocess.run(["./trace_processor", "-q", "q.sql", "s.pftrace"], capture_output=True, text=True, timeout=300); say("TRACE  ", label); [say("   ", l[:230]) for l in (o.stdout or o.stderr[-1500:]).split("\n")[:190]]
+    open("q.sql", "w").write(q); o = subprocess.run(["./trace_processor", "-q", "q.sql", "s.pftrace"], capture_output=True, text=True, timeout=300); say("TRACE  ", label); [say("   ", re.sub(r"\bL([\w/$]+);", lambda m: "class " + cls.get(m.group(1).replace("/", "."), m.group(1)), l)[:230]) for l in (o.stdout or o.stderr[-1500:]).split("\n")[:190] if whole or re.search("first frame|main thread|busy (Render|p.after|Default)", l)]
 def frames(into):
     """Android's own record of the last frames: how long the app's main thread worked on each, and how long each took altogether."""
     for part in shell("dumpsys gfxinfo %s framestats" % PKG).split("---PROFILEDATA---")[1::2]:
