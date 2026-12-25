@@ -46,7 +46,6 @@ import kotlinx.coroutines.launch
 @Composable
 fun CaptionBlock(app: AppState) {
     val cap by app.playback.captions.collectAsState()
-    val scope = rememberCoroutineScope()
     val engine = app.platform.captions
     Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
         when {
@@ -61,8 +60,8 @@ fun CaptionBlock(app: AppState) {
         }
         Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             GlassPill(tr("Load captions"), WebIcons.File) {
-                scope.launch {
-                    val f = app.platform.openFile(listOf("vtt", "srt", "json")) ?: return@launch
+                app.withFile {
+                    val f = app.platform.openFile(listOf("vtt", "srt", "json")) ?: return@withFile
                     app.say(tr(if (app.playback.useCaptionFile(f.name, f.bytes)) "Loaded captions from ${f.name}." else "That file has no timed captions I can read."))
                 }
             }

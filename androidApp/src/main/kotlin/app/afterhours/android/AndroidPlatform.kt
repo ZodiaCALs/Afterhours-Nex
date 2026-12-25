@@ -32,6 +32,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.charset.Charset
 import java.util.Locale
 import java.util.TimeZone
@@ -117,12 +118,20 @@ class AndroidPlatform(private val app: AfterhoursApp) : Platform {
     // ---- files, through the system's own pickers ----
     override suspend fun openFile(extensions: List<String>): PickedFile? {
         val uri = window?.chooseFile(if ("png" in extensions) "image/*" else "*/*") ?: return null
-        return withContext(Dispatchers.IO) { app.contentResolver.openInputStream(uri)?.use { PickedFile(describe(uri).first, it.readBytes()) } }
+        return withContext(Dispatchers.IO) {
+            val (called, size) = describe(uri)
+            if (size > 64 shl 20) throw IOException("$called is too big to be one of those.")
+            app.contentResolver.openInputStream(uri)?.use { PickedFile(called, it.readBytes()) }
+        }
     }
 
     override suspend fun saveFile(name: String, bytes: ByteArray): Boolean {
         val uri = window?.choosePlace(name) ?: return false
-        return withContext(Dispatchers.IO) { app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes); true } ?: false }
+        withContext(Dispatchers.IO) {
+            val file = try { app.contentResolver.openOutputStream(uri, "wt") } catch (e: Exception) { app.contentResolver.openOutputStream(uri) }      // some places don't know how to replace what's there
+            (file ?: throw IOException("There's no writing to $name.")).use { it.write(bytes) }
+        }
+        return true
     }
 
     override suspend fun saveImage(name: String, bytes: ByteArray): String? = withContext(Dispatchers.IO) {

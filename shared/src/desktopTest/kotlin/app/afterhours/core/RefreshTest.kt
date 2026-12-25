@@ -59,6 +59,11 @@ class RefreshTest {
             val body = "<rss><channel><title>Slow</title><description>It takes its time.</description><item><title>No. 1</title><guid>g1</guid><enclosure url=\"/1.mp3\" type=\"audio/mpeg\"/></item></channel></rss>".encodeToByteArray()
             x.sendResponseHeaders(200, body.size.toLong()); x.responseBody.use { it.write(body) }
         }
+        createContext("/") { x ->                               // pages with nothing to hear on them, one of which links to a feed
+            val found = x.requestURI.path.let { it.startsWith("/watch") || it == "/page" }
+            val body = "<html><head><title>A page</title>${if ("feed" in x.requestURI.path) "<link rel=\"alternate\" type=\"application/rss+xml\" href=\"/feed.xml\">" else ""}</head><body>Hello.</body></html>".encodeToByteArray()
+            x.sendResponseHeaders(if (found) 200 else 404, body.size.toLong()); x.responseBody.use { it.write(body) }
+        }
         executor = Executors.newCachedThreadPool()
         start()
     }
@@ -201,5 +206,25 @@ class RefreshTest {
         val job = scope.async { coroutineContext[Job]!!.cancel(); try { Radio.stations("XX") } catch (e: Throwable) { ended = e } }
         job.join()
         assertTrue(ended is CancellationException, "it ended with $ended")
+    }
+
+    @Test fun aVideoLinkSaysWhatItNeeds() = runBlocking {
+        Video.bridge = object : VideoBridge {
+            override val available = false
+            override val needs = "It needs a computer."
+            override fun handles(url: String) = "/watch" in url
+            override suspend fun feed(url: String, sid: String) = throw IllegalStateException()
+            override suspend fun audio(url: String, status: (String, Float) -> Unit) = throw IllegalStateException()
+            override suspend fun search(query: String, limit: Int) = emptyList<VideoHit>()
+        }
+        try {
+            val lib = Library(shelf(), scope)
+            lib.load()
+            suspend fun answerTo(look: suspend () -> Unit) = try { look(); null } catch (e: FetchException) { e.message }
+            assertEquals("It needs a computer.", answerTo { lib.addByLink("$site/watch/alone") })
+            assertEquals("It needs a computer.", answerTo { Peek.feed("$site/watch/alone") })
+            assertEquals("Afterhours couldn’t find a feed or any episodes on that page.", answerTo { lib.addByLink("$site/page") }, "any other page is what it was")
+            assertEquals("$site/feed.xml", lib.addByLink("$site/watch/with-a-feed").feedUrl, "a page that links to the show's feed needs nothing else")
+        } finally { Video.bridge = null }
     }
 }

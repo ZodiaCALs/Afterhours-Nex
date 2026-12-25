@@ -40,7 +40,7 @@ import kotlinx.serialization.json.Json
  * and the work that goes on behind them.
  */
 class AppCore(val platform: Platform) {
-    private val trouble = CoroutineExceptionHandler { _, e -> println("Afterhours: ${e.message}") }
+    val trouble = CoroutineExceptionHandler { _, e -> println("Afterhours: ${e.message}") }
     /** Feeds, the directory and updates work off the main thread; one failed task never stops the others. */
     val work = CoroutineScope(SupervisorJob() + Dispatchers.Default + trouble)
     private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + trouble)
@@ -357,6 +357,13 @@ class AppState(val core: AppCore, val scope: CoroutineScope, saved: String = "")
     fun places(): String = JSON.encodeToString(Places.serializer(), Places(root, ROOTS.map { stacks.getValue(it).toList() }, settingsPage, panel))
 
     fun say(text: String) { scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(text) } }
+
+    /** Does something with a file the listener picks, and says so when it can't be read or written: it may have gone, or be somewhere out of reach. */
+    fun withFile(saving: Boolean = false, act: suspend () -> Unit) {
+        scope.launch {
+            try { act() } catch (e: CancellationException) { throw e } catch (e: Exception) { say(tr(if (saving) "That file couldn’t be saved." else "That file couldn’t be opened.")) }
+        }
+    }
 
     /** A message with an Undo button. */
     fun sayUndo(text: String, undo: () -> Unit) {

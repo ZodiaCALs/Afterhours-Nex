@@ -13,6 +13,8 @@ import kotlinx.serialization.json.*
 /** YouTube, Bilibili and other video sites, played as audio. A platform sets [Video.bridge] when it can reach them. */
 interface VideoBridge {
     val available: Boolean
+    /** What it takes to have it, for as long as it isn't [available]. */
+    val needs: String get() = "Video channels need yt-dlp on this computer."
     /** True for links it can open: a video, a playlist or a channel. */
     fun handles(url: String): Boolean
     /** A channel or playlist as a show, its videos as episodes. */
@@ -34,7 +36,12 @@ data class VideoHit(val url: String, val title: String, val channel: String, val
 
 object Video {
     var bridge: VideoBridge? = null
-    fun handles(url: String) = bridge?.let { it.available && it.handles(url) } == true
+    fun isVideo(url: String) = bridge?.handles(url) == true
+    fun handles(url: String) = isVideo(url) && bridge?.available == true
+    /** What to say about a link that can't be used for want of the bridge; null for any other. */
+    fun missing(url: String): String? = if (isVideo(url) && !handles(url)) bridge?.needs else null
+    /** Runs [look], whose failure is put down to the missing bridge when that's what [url] would have needed. */
+    suspend fun <T> without(url: String, look: suspend () -> T): T = try { look() } catch (e: FetchException) { throw missing(url)?.let(::FetchException) ?: e }
     fun episode(h: VideoHit) = Episode(id = stableId("v-", h.url), sid = "video", title = h.title, url = h.url, duration = h.durationSec, image = h.thumb, desc = h.channel)
 }
 
@@ -139,7 +146,7 @@ object Peek {
 
     /** What a show's website offers: the feed it links to, or the episodes on its pages. */
     private suspend fun website(url: String, sid: String): FeedInfo {
-        val c = Crawler.crawl(url, "", sid)
+        val c = Video.without(url) { Crawler.crawl(url, "", sid) }
         if (c.source != "rss") return FeedInfo(c.title.ifBlank { hostOf(c.pageUrl) }, "", c.image, c.description, c.pageUrl, c.episodes)
         val f = Net.fetch(c.feedUrl)
         return Feeds.parse(f.text, sid, f.finalUrl)

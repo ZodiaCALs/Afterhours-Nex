@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -113,11 +114,14 @@ class Playback(private val player: AudioPlayer, private val library: Library, pr
     private fun load(ep: Episode, startMs: Long) {
         _preparing.value = null
         if (!Video.handles(ep.url)) {
+            val needs = if (ep.sid == "video" || library.show(ep.sid)?.source == "video") Video.missing(ep.url) else null
+            if (needs != null) { pause(); failed(needs); return }
             player.load(itemFor(ep), startMs, play = true)
             player.setSpeed(library.settings.value.speed)
             return
         }
-        // a video: fetch its audio first, then play it
+        // a video: fetch its audio first, then play it. Nothing is heard until then, as what's shown isn't what was playing
+        pause()
         _preparing.value = "Getting the audio…" to -1f
         scope.launch {
             val file = try {
@@ -125,11 +129,7 @@ class Playback(private val player: AudioPlayer, private val library: Library, pr
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (_current.value?.id == ep.id) {
-                    _preparing.value = (e.message ?: "Couldn’t get this video’s audio.") to -2f
-                    _state.update { it.copy(buffering = false) }
-                    waiting = true                   // Play tries again
-                }
+                if (_current.value?.id == ep.id) failed(e.message ?: "Couldn’t get this video’s audio.")
                 return@launch
             }
             if (_current.value?.id != ep.id) return@launch
@@ -137,6 +137,13 @@ class Playback(private val player: AudioPlayer, private val library: Library, pr
             player.load(itemFor(ep, file), startMs, play = true)
             player.setSpeed(library.settings.value.speed)
         }
+    }
+
+    /** A video's audio can't be had: says why, and Play tries again. */
+    private fun failed(why: String) {
+        _preparing.value = why to -2f
+        _state.update { it.copy(buffering = false) }
+        waiting = true
     }
 
     fun toggle() {
@@ -295,22 +302,23 @@ class Playback(private val player: AudioPlayer, private val library: Library, pr
         captionJob?.cancel()
         val options = asrOptions(ep)
         val startMs = (_state.value.positionMs - 2000).coerceAtLeast(0)
+        _captions.value = CaptionState(status = "Getting ready to recognise speech…", working = true, source = "auto")
         captionJob = scope.launch(Dispatchers.Default) {
             val found = ArrayList<Cue>()
-            _captions.value = CaptionState(status = "Getting ready to recognise speech…", working = true, source = "auto")
+            fun show(change: (CaptionState) -> CaptionState) { if (isActive) _captions.update(change) }       // the captions may be another episode's by now
             try {
-                eng.transcribe(ep.url, startMs, _state.value.durationMs, options, { message, p -> _captions.update { it.copy(status = message, progress = p) } }) { batch ->
+                eng.transcribe(ep.url, startMs, _state.value.durationMs, options, { message, p -> show { it.copy(status = message, progress = p) } }) { batch ->
                     found.addAll(batch)
                     found.sortBy { it.start }
                     val soFar = found.toList()
-                    _captions.update { it.copy(cues = soFar) }
+                    show { it.copy(cues = soFar) }
                     library.saveCues(ep.id, soFar)
                 }
-                _captions.update { it.copy(working = false, status = "", progress = -1f) }
+                show { it.copy(working = false, status = "", progress = -1f) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _captions.update { it.copy(working = false, status = "", error = e.message ?: "Captions couldn’t be made.") }
+                show { it.copy(working = false, status = "", error = e.message ?: "Captions couldn’t be made.") }
             }
         }
     }

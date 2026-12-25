@@ -251,7 +251,6 @@ private fun SourceQuestion(app: AppState, s: Show, onDone: () -> Unit) {
 /** Change a show's cover: upload an image, or design one with its own words, a gradient and a typeface. */
 @Composable
 private fun CoverSheet(app: AppState, s: Show, onDone: () -> Unit) {
-    val scope = rememberCoroutineScope()
     val touch = LocalTouch.current
     val now = remember { Design.parse(s.coverStyle) }
     var words by remember { mutableStateOf(now?.text ?: s.name) }
@@ -259,13 +258,12 @@ private fun CoverSheet(app: AppState, s: Show, onDone: () -> Unit) {
     var serif by remember { mutableStateOf(now?.serif ?: true) }
     val design = Design(gradient, serif, words).toString()
     val upload = {
-        scope.launch {
-            val f = app.platform.openFile(listOf("png", "jpg", "jpeg", "webp")) ?: return@launch
+        app.withFile {
+            val f = app.platform.openFile(listOf("png", "jpg", "jpeg", "webp")) ?: return@withFile
             val ext = f.name.substringAfterLast('.', "png").lowercase()
             val uri = app.platform.saveImage("cover-${s.sid.filter { it.isLetterOrDigit() }}-${Clock.now()}.$ext", f.bytes)
             if (uri == null) app.say(tr("Couldn’t save that image.")) else { app.library.setCover(s.sid, uri); onDone() }
         }
-        Unit
     }
     Sheet(app, tr("Cover"), tr("Use this design"), { app.library.setCoverStyle(s.sid, design); onDone() }, onDone) {
         val faces = @Composable {

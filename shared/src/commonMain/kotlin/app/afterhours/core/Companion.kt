@@ -73,6 +73,7 @@ class RemoteCaptions : CaptionEngine {
 class RemoteVideo : VideoBridge {
     private val json = Json { ignoreUnknownKeys = true }
     override val available: Boolean get() = Paired.ready
+    override val needs = "Video podcasts come from your computer: connect it in Settings › Your computer."
     override fun handles(url: String) = VIDEO_SITES.containsMatchIn(url)
     override suspend fun feed(url: String, sid: String): FeedInfo =
         json.decodeFromString(FeedInfo.serializer(), Net.fetch(Paired.url("/api/nex/video/feed", "url" to url, "sid" to sid), 8 shl 20).text)

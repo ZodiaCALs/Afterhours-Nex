@@ -59,6 +59,9 @@ import app.afterhours.resources.inter_medium
 import app.afterhours.resources.inter_regular
 import app.afterhours.resources.inter_semibold
 import kotlinx.serialization.Serializable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import org.jetbrains.compose.resources.Font
 import org.jetbrains.compose.resources.painterResource
 
@@ -172,7 +175,8 @@ val TABS = listOf(
 @Composable
 fun App(platform: Platform, core: AppCore = remember { AppCore(platform) }, onReady: (AppState) -> Unit = {}, onShelf: () -> Unit = {},
         backHandler: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> }) {
-    val scope = rememberCoroutineScope()
+    val window = rememberCoroutineScope()
+    val scope = remember(core) { CoroutineScope(window.coroutineContext + SupervisorJob(window.coroutineContext[Job]) + core.trouble) }     // something that goes wrong doesn't take the window with it
     val app = rememberSaveable(core, saver = Saver<AppState, String>(save = { it.places() }, restore = { AppState(core, scope, it) })) { AppState(core, scope) }
     LaunchedEffect(app) { core.wake(); onReady(app) }
     val read by app.library.ready.collectAsState()

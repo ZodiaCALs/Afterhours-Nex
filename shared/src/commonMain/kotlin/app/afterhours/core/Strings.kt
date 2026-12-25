@@ -321,6 +321,7 @@ internal val STRINGS: Map<String, Pair<String, String>> = hashMapOf(
     "Temperature" to ("温度" to "温度"),
     "That feed has no audio episodes." to ("这个订阅源里没有音频单集。" to "このフィードには音声のエピソードがありません。"),
     "That file couldn’t be opened." to ("无法打开该文件。" to "そのファイルを開けませんでした。"),
+    "That file couldn’t be saved." to ("无法保存该文件。" to "そのファイルを保存できませんでした。"),
     "That file has no timed captions I can read." to ("这个文件里没有可读取的带时间字幕。" to "このファイルには読み取れる字幕がありません。"),
     "That file is too large to load." to ("文件太大，无法载入。" to "ファイルが大きすぎて読み込めません。"),
     "That isn't a web address Afterhours can open." to ("这不是 Afterhours 能打开的网址。" to "Afterhours で開けるアドレスではありません。"),

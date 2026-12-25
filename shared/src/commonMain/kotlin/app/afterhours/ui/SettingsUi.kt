@@ -423,7 +423,6 @@ private fun PlaybackSettings(app: AppState) {
 /** Settings › Library: shows that couldn't be found, and moving shows from and to other podcast apps. */
 @Composable
 private fun LibrarySettings(app: AppState) {
-    val scope = rememberCoroutineScope()
     val shows by app.library.shows.collectAsState()
     val missing = shows.count { it.status == "missing" }
     Heading(tr("Library"))
@@ -432,15 +431,10 @@ private fun LibrarySettings(app: AppState) {
             RowButton(tr("Look again"), enabled = missing > 0) { val n = app.library.retryMissing(); app.say(tr(if (n > 0) "Looking for $n show${if (n > 1) "s" else ""} again…" else "Nothing is missing.")) }
         }
         SettingRow(tr("Import OPML"), tr("Add shows from another podcast app.")) {
-            RowButton(tr("Import…")) {
-                scope.launch {
-                    val f = app.platform.openFile(listOf("opml", "xml")) ?: return@launch
-                    app.takeOpml(f.bytes.decodeToString())
-                }
-            }
+            RowButton(tr("Import…")) { app.withFile { app.platform.openFile(listOf("opml", "xml"))?.let { app.takeOpml(it.bytes.decodeToString()) } } }
         }
         SettingRow(tr("Export OPML"), tr("Save your shows for another podcast app.")) {
-            RowButton(tr("Export…")) { scope.launch { if (app.platform.saveFile("AfterhoursNex.opml", app.library.exportOpml().encodeToByteArray())) app.say(tr("Saved your shows.")) } }
+            RowButton(tr("Export…")) { app.withFile(saving = true) { if (app.platform.saveFile("AfterhoursNex.opml", app.library.exportOpml().encodeToByteArray())) app.say(tr("Saved your shows.")) } }
         }
     }
 }

@@ -1,8 +1,10 @@
 package app.afterhours.core
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +17,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlin.test.AfterTest
@@ -355,6 +358,78 @@ class LibraryTest {
             assertEquals("a-2", playback.nextEpisode()?.id)
             player.state.value = PlayerState(id = "something else", playing = true)
             assertEquals("a-1", playback.current.value?.id)
+        }
+    }
+
+    // ---- videos, heard as audio, and captions that take a while ----
+    private fun film(url: String) = Video.episode(VideoHit(url, "A film", "Someone", 60, "", "video"))
+
+    @Test fun nothingIsHeardWhileAVideoIsFetched() = runTest {
+        val audio = CompletableDeferred<String>()
+        Video.bridge = object : VideoBridge {
+            override val available = true
+            override fun handles(url: String) = "films.example" in url
+            override suspend fun feed(url: String, sid: String) = FeedInfo("", "", "", "", "", emptyList())
+            override suspend fun audio(url: String, status: (String, Float) -> Unit) = audio.await()
+            override suspend fun search(query: String, limit: Int) = emptyList<VideoHit>()
+        }
+        try {
+            playing { lib, playback, player ->
+                playback.play(lib.episode("a-1")!!)
+                player.at(100)
+                playback.play(film("https://films.example/1"))
+                assertFalse(player.state.value.playing, "the episode before it is quiet, since it's no longer what's shown")
+                assertEquals(100L, lib.progress.value["a-1"]?.t)
+                assertTrue(playback.state.value.buffering)
+                audio.complete("file:///1.m4a")
+                player.state.first { it.playing }
+                assertEquals("file:///1.m4a", player.loads.last().first.url)
+                assertNull(playback.preparing.value)
+            }
+        } finally { Video.bridge = null }
+    }
+
+    @Test fun aVideoSaysWhenItNeedsTheComputer() = runTest {
+        Video.bridge = RemoteVideo()                         // no computer has been connected
+        try {
+            playing { lib, playback, player ->
+                playback.play(lib.episode("a-1")!!)
+                playback.play(film("https://www.youtube.com/watch?v=1"))
+                assertEquals("Video podcasts come from your computer: connect it in Settings › Your computer." to -2f, playback.preparing.value)
+                assertFalse(player.state.value.playing || playback.state.value.buffering)
+                playback.toggle()
+                assertEquals(-2f, playback.preparing.value?.second, "Play tries again")
+                assertEquals(1, player.loads.size, "the player is never handed a page to play")
+                // an episode in a feed can be a file on such a site, and needs nothing but the player
+                playback.play(Episode(id = "f", sid = "a", title = "A file", url = "https://player.vimeo.com/external/1.mp4"))
+                assertEquals("https://player.vimeo.com/external/1.mp4", player.loads.last().first.url)
+            }
+        } finally { Video.bridge = null }
+    }
+
+    @Test fun lateCaptionsStayWithTheirEpisode() = runTest {
+        val begun = Semaphore(1, 1); val busy = Semaphore(1, 1); val done = Semaphore(1, 1)
+        playing { lib, playback, _ ->
+            playback.engine = object : CaptionEngine {
+                override val models = emptyList<Pair<String, String>>()
+                override fun hasModel(name: String) = true
+                override suspend fun transcribe(url: String, startMs: Long, durationMs: Long, options: AsrOptions, status: (String, Float) -> Unit, onCues: (List<Cue>) -> Unit) {
+                    begun.release()
+                    withContext(NonCancellable) { busy.acquire() }       // it's in the middle of something, and doesn't notice straight away
+                    status("Recognising speech", 0.5f)
+                    onCues(listOf(Cue(0, 1000, "from the first")))
+                    done.release()
+                }
+            }
+            lib.updateSettings { it.copy(autoCaptions = false) }
+            playback.play(lib.episode("a-1")!!)
+            playback.autoCaption()
+            begun.acquire()
+            playback.play(lib.episode("a-2")!!)
+            playback.captions.first { !it.working }
+            busy.release(); done.acquire()
+            assertEquals(CaptionState(), playback.captions.value, "another episode's words don't turn up here")
+            assertEquals("from the first", lib.loadCues("a-1")?.single()?.text, "but they're kept for their own")
         }
     }
 }

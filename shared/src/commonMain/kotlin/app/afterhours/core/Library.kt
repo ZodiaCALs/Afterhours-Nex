@@ -274,7 +274,7 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         _loading.update { it + sid }
         try {
             if (show.source == "video") {
-                val bridge = Video.bridge?.takeIf { it.available } ?: throw FetchException("Video channels need yt-dlp on this computer.")
+                val bridge = Video.bridge?.takeIf { it.available } ?: throw FetchException(Video.bridge?.needs ?: "Couldn’t load episodes.")
                 setEpisodes(sid, bridge.feed(show.feedUrl, sid).episodes)
             } else if (show.source == "web") {
                 val c = Crawler.crawl(show.pageUrl, show.title, sid)
@@ -398,7 +398,7 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
             val a = Apple.lookup(id) ?: throw FetchException("Apple doesn’t list a public feed for that show.")
             return addFromApple(a)
         }
-        val c = Crawler.crawl(url, "", stableId("u-", url))
+        val c = Video.without(url) { Crawler.crawl(url, "", stableId("u-", url)) }
         if (c.source == "rss") {
             byFeed(c.feedUrl)?.let { return it }
             val f = Net.fetch(c.feedUrl)
