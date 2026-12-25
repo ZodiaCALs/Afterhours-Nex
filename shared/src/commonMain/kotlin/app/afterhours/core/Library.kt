@@ -222,7 +222,7 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
                 }
                 _setup.update { it.counted().copy(note = "") }
             }
-            _setup.update { it.copy(running = false) }
+            _setup.update { it.copy(running = false, note = "") }
             if (unfound().isNotEmpty()) startSetup()                     // one was asked for again just now
         }
     }

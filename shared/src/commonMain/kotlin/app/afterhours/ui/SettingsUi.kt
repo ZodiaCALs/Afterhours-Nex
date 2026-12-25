@@ -60,6 +60,8 @@ import app.afterhours.core.AppInfo
 import app.afterhours.core.tr
 import app.afterhours.resources.Res
 import app.afterhours.resources.afterhours_icon
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import kotlin.math.abs
@@ -424,10 +426,17 @@ private fun PlaybackSettings(app: AppState) {
 @Composable
 private fun LibrarySettings(app: AppState) {
     val shows by app.library.shows.collectAsState()
+    val held by remember { app.library.setup.map { it.note }.distinctUntilChanged() }.collectAsState(app.library.setup.value.note)
     val missing = shows.count { it.status == "missing" }
+    val pending = shows.count { it.status == "pending" }
+    val found = when {
+        missing > 0 -> "$missing show${if (missing > 1) "s" else ""} couldn’t be found automatically."
+        pending > 0 -> "Still looking for $pending show${if (pending > 1) "s" else ""}."
+        else -> "Every show on your shelf was found."
+    }
     Heading(tr("Library"))
     Group {
-        SettingRow(tr(if (missing > 0) "$missing show${if (missing > 1) "s" else ""} couldn’t be found automatically." else "Every show on your shelf was found.")) {
+        SettingRow(tr(found), tr(held).ifBlank { null }) {
             RowButton(tr("Look again"), enabled = missing > 0) { val n = app.library.retryMissing(); app.say(tr(if (n > 0) "Looking for $n show${if (n > 1) "s" else ""} again…" else "Nothing is missing.")) }
         }
         SettingRow(tr("Import OPML"), tr("Add shows from another podcast app.")) {

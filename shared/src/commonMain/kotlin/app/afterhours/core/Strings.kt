@@ -412,6 +412,7 @@ internal val PATTERNS: List<Pat> = listOf(
     Pat(Regex("""^(\d+) shows$"""), "{1} 档节目", "{1}番組"),
     Pat(Regex("""^(.+)\. Here’s what’s new on your shelf\.$"""), "{1}。看看书架上有什么新内容。", "{1}。棚の新着をお届けします。"),
     Pat(Regex("""^(\d+) shows? couldn’t be found automatically\.$"""), "有 {1} 档节目没能自动找到。", "{1}件の番組が自動で見つかりませんでした。"),
+    Pat(Regex("""^Still looking for (\d+) shows?\.$"""), "还在查找 {1} 档节目。", "あと{1}件の番組を探しています。"),
     Pat(Regex("""^AfterhoursNex (\S+) for (.+)\.$"""), "AfterhoursNex {1}，适用于 {2}。", "AfterhoursNex {1}（{2}版）。"),
     Pat(Regex("""^(.+) now has a new source\.$"""), "“{1}”已更换来源。", "「{1}」のソースを変更しました。"),
     Pat(Regex("""^Added (.+) to your library\.$"""), "已将“{1}”添加到资料库。", "「{1}」をライブラリに追加しました。"),
