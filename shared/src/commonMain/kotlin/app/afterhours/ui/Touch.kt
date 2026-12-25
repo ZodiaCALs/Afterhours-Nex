@@ -56,6 +56,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
@@ -287,17 +288,20 @@ fun Modifier.hold(onHold: () -> Unit, onMove: (at: Offset, dy: Float) -> Unit = 
 class PageHead {
     var title by mutableStateOf("")
     var actions by mutableStateOf<(@Composable RowScope.() -> Unit)?>(null)
-    /** How far the page scrolls before its own big title has gone under the bar, in pixels. */
+    /** How far the page scrolls before its own big title has gone under the bar, in pixels; or, on a page with a header, has passed the small one there. */
     var fold by mutableFloatStateOf(120f)
-    /** True when the page starts behind the bar, with a header of its own. The bar stays clear until that has gone. */
+    /** True when the page starts behind the bar, with a header of its own. The bar stays clear until the title in that goes through it. */
     var hero by mutableStateOf(false)
+    /** The header of such a page, and how tall the title in it is, in pixels. */
+    internal var header: LayoutCoordinates? = null
+    internal var tall by mutableFloatStateOf(0f)
     internal var list: LazyListState? by mutableStateOf(null)
     internal var grid: LazyGridState? by mutableStateOf(null)
     internal var column: ScrollState? by mutableStateOf(null)
     /** What scrolls beside the page's own list, as in Settings on a tablet. */
     internal var beside: ScrollState? by mutableStateOf(null)
 
-    private val own: Float get() {
+    internal val own: Float get() {
         list?.let { return if (it.firstVisibleItemIndex > 0) FAR else it.firstVisibleItemScrollOffset.toFloat() }
         grid?.let { return if (it.firstVisibleItemIndex > 0) FAR else it.firstVisibleItemScrollOffset.toFloat() }
         return column?.value?.toFloat() ?: 0f

@@ -88,22 +88,28 @@ fun PlainButton(icon: ImageVector, description: String, modifier: Modifier = Mod
     }
 }
 
+/** How solid the bar is. On a page with a header it's clear until the big title there goes through it. */
+private fun Density.solid(head: PageHead) = (if (head.hero) (head.own - head.fold + head.tall) / (head.tall + 12.dp.toPx()) else head.scrolled / 22.dp.toPx()).coerceIn(0f, 1f)
+
+/** How much there is to see of the title in the bar, which waits until the page's own is out of its way. */
+private fun Density.named(head: PageHead) = if (head.hero) ((head.own - head.fold - 4.dp.toPx()) / 20.dp.toPx()).coerceIn(0f, 1f) else head.folded
+
 /** The bar over a page: back, the page's title once its own has scrolled away, and the page's buttons. It ends at [top], and the page fades out under it. */
 @Composable
 internal fun PageBar(app: AppState, head: PageHead, back: Boolean, room: Room, start: Dp, end: Dp, top: Dp) {
     val side = LocalSideSpace.current
     val bg = look.bg
     Box(Modifier.fillMaxWidth().height(top + 16.dp).drawWithCache {
-        val fade = Brush.verticalGradient(0f to bg.copy(alpha = 0.97f), 0.6f to bg.copy(alpha = 0.86f), 1f to bg.copy(alpha = 0f))
+        val fade = Brush.verticalGradient(0f to bg.copy(alpha = 0.97f), 0.66f to bg.copy(alpha = 0.92f), 1f to bg.copy(alpha = 0f))
         onDrawBehind {
-            val t = if (head.hero) head.folded else (head.scrolled / 22.dp.toPx()).coerceIn(0f, 1f)
+            val t = solid(head)
             if (t > 0f) drawRect(fade, alpha = t)
         }
     })
     Layout(modifier = Modifier.fillMaxWidth().padding(start = side + 14.dp + start, end = 14.dp + end, top = top - BAR), content = {
         Box { if (back) BarButton(WebIcons.Chevleft, tr("Back")) { app.back() } }
         Text(if (room == Room.Medium) "" else head.title, style = Type.headline, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.graphicsLayer { alpha = head.folded; translationY = (1f - head.folded) * 5.dp.toPx() })
+            modifier = Modifier.graphicsLayer { val t = named(head); alpha = t; translationY = (1f - t) * 5.dp.toPx() })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { head.actions?.invoke(this) }
     }) { (first, title, last), c ->
         val loose = Constraints(maxWidth = c.maxWidth, maxHeight = BAR.roundToPx())

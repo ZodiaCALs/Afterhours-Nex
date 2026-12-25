@@ -11,14 +11,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -38,10 +40,9 @@ import kotlinx.coroutines.launch
 private fun PageHero(name: String, cover: @Composable (Modifier) -> Unit, words: @Composable ColumnScope.(middle: Boolean) -> Unit) {
     val head = LocalHead.current
     val top = LocalTopSpace.current
-    val topPx = with(LocalDensity.current) { top.toPx() }
     val hue = remember(name) { hueOf(name) }
     val tint = Color.hsl(hue, 0.5f, if (look.dark) 0.25f else 0.85f)
-    val room = Modifier.fillMaxWidth().onSizeChanged { head?.fold = (it.height - topPx).coerceAtLeast(1f) }.wash(tint, look.bg).padding(start = gutter, end = gutter, top = top + 6.dp, bottom = 6.dp)
+    val room = Modifier.fillMaxWidth().onPlaced { head?.header = it }.wash(tint, look.bg).padding(start = gutter, end = gutter, top = top + 6.dp, bottom = 6.dp)
     if (LocalCompact.current) Column(room, horizontalAlignment = Alignment.CenterHorizontally) {
         cover(Modifier.size(minOf(210.dp, LocalPageWidth.current * 0.56f)))
         Spacer(Modifier.height(18.dp))
@@ -52,16 +53,29 @@ private fun PageHero(name: String, cover: @Composable (Modifier) -> Unit, words:
     }
 }
 
+/** The big title in the header. It tells the bar when it goes through there, and when it's out of the way of the small one. */
 @Composable
-private fun HeroTitle(text: String, middle: Boolean, size: Float) = Text(text, color = look.text, maxLines = 4, overflow = TextOverflow.Ellipsis, textAlign = if (middle) TextAlign.Center else TextAlign.Start,
-    style = Type.pageTitle.copy(fontSize = (if (middle) size - 8f else size).sp, lineHeight = (if (middle) size - 3f else size + 5f).sp), modifier = Modifier.padding(top = 3.dp).semantics { heading() })
+private fun HeroTitle(text: String, middle: Boolean, size: Float) {
+    val head = LocalHead.current
+    val past = with(LocalDensity.current) { (LocalTopSpace.current - BAR / 2 - 7.dp).toPx() }                     // where the small one starts, near enough
+    var cut by remember(text) { mutableStateOf(false) }
+    Text(text, color = look.text, maxLines = 4, overflow = TextOverflow.Ellipsis, textAlign = if (middle) TextAlign.Center else TextAlign.Start, onTextLayout = { if (it.hasVisualOverflow) cut = true },
+        style = Type.pageTitle.copy(fontSize = (if (middle) size - 8f else size).sp, lineHeight = (if (middle) size - 3f else size + 5f).sp).unspaced(middle && cut),
+        modifier = Modifier.onPlaced { c ->
+            val h = head?.header?.takeIf { it.isAttached } ?: return@onPlaced
+            head.tall = c.size.height.toFloat(); head.fold = h.localPositionOf(c, Offset(0f, head.tall)).y - past
+        }.padding(top = 3.dp).semantics { heading() })
+}
+
+/** For text in the middle of the page that may end in "…". Android 9 to 14 put such a line off to one side, by the letter spacing of everything they leave out; so there it has none. */
+private fun TextStyle.unspaced(yes: Boolean) = if (yes) copy(letterSpacing = 0.sp) else this
 
 /** Text that shows a few lines, and the rest of them after a tap. */
 @Composable
 private fun Shortened(text: String, middle: Boolean) {
     var open by remember(text) { mutableStateOf(false) }
     var cut by remember(text) { mutableStateOf(false) }
-    Text(text, style = Type.epDesc, color = look.text2, maxLines = if (open) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis, textAlign = if (middle) TextAlign.Center else TextAlign.Start,
+    Text(text, style = Type.epDesc.unspaced(middle), color = look.text2, maxLines = if (open) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis, textAlign = if (middle) TextAlign.Center else TextAlign.Start,
         onTextLayout = { if (!open) cut = it.hasVisualOverflow },
         modifier = Modifier.padding(top = 10.dp).widthIn(max = 640.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = cut || open, onClickLabel = tr(if (open) "Show less" else "Show more")) { open = !open })
 }
