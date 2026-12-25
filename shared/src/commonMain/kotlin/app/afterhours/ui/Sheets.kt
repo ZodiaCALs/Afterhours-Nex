@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.afterhours.core.tr
@@ -119,42 +121,68 @@ private fun Presented(app: AppState, m: Modal, narrow: Boolean) {
     }
     BoxWithConstraints(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = 0.34f * m.level.value.coerceIn(0f, 1f))) }
         .pointerInput(m) { detectTapGestures { if (m.open && !m.question) m.dismiss() } }) {
-        val low = maxHeight < 640.dp                 // as on a phone held sideways, where the keyboard leaves little room
+        val low = maxHeight < 640.dp                 // as on a phone held sideways
         val space = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(if (narrow && !m.question) WindowInsetsSides.Horizontal + WindowInsetsSides.Top else WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical))
         val card = Modifier.pointerInput(Unit) { detectTapGestures { focus.clearFocus() } }.semantics { paneTitle = m.title; dismiss { m.dismiss(); true } }
         BoxWithConstraints(space, contentAlignment = if (narrow && !m.question) Alignment.BottomCenter else Alignment.Center) {
-            if (m.question) QuestionCard(m, card, low, minOf(if (low) 460.dp else 330.dp, maxWidth - 40.dp)) else SheetCard(m, card, narrow, maxHeight * if (narrow) 0.94f else 0.9f)
+            val tight = maxHeight < 210.dp           // the strip that such a phone's keyboard leaves
+            if (m.question) QuestionCard(m, card, low, tight, minOf(if (tight) 640.dp else if (low) 460.dp else 330.dp, maxWidth - if (tight) 24.dp else 40.dp))
+            else SheetCard(m, card, narrow, tight, maxHeight * if (tight) 0.96f else if (narrow) 0.94f else 0.9f)
         }
     }
 }
 
-/** The card a question is on. In a [low] window it's a wide one, so that its answers fit side by side, and leaves less air around everything. */
+/**
+ * The card a question is on. In a [low] window it's a wide one, so that its answers fit side by side, and leaves less air around everything.
+ * Where next to nothing is left ([tight]), the answers go beside the rest instead of under it.
+ */
 @Composable
-private fun QuestionCard(m: Modal, card: Modifier, low: Boolean, width: Dp) {
+private fun QuestionCard(m: Modal, card: Modifier, low: Boolean, tight: Boolean, width: Dp) {
     val shape = RoundedCornerShape(30.dp)
-    val edge = if (low) 12.dp else 16.dp
-    Column(Modifier.padding(vertical = if (low) 8.dp else 20.dp).width(width).graphicsLayer {
+    val edge = if (tight) 10.dp else if (low) 12.dp else 16.dp
+    val widest = remember { intArrayOf(0) }              // of the answers beside the field, which stays as it is while one of them says "Checking…"
+    Layout(modifier = Modifier.padding(vertical = if (tight) 4.dp else if (low) 8.dp else 20.dp).width(width).graphicsLayer {
         val t = m.level.value
         alpha = t.coerceIn(0f, 1f); val s = 1.07f - 0.07f * t; scaleX = s; scaleY = s
-    }.shadow(30.dp, shape, ambientColor = Color(0x66000000), spotColor = Color(0x66000000)).then(card).clip(shape).background(look.pop).border(0.6.dp, look.sep, shape).padding(edge)) {
-        Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+    }.shadow(30.dp, shape, ambientColor = Color(0x66000000), spotColor = Color(0x66000000)).then(card).clip(shape).background(look.pop).border(0.6.dp, look.sep, shape).padding(edge), content = {
+        Column(Modifier.padding(start = 8.dp, end = 8.dp, top = if (tight) 2.dp else 8.dp).verticalScroll(rememberScrollState())) {
             Text(m.title, style = Type.headline, color = look.text)
-            m.content?.let { Spacer(Modifier.height(12.dp)); it() }
+            m.content?.let { Spacer(Modifier.height(if (tight) 8.dp else 12.dp)); it() }
         }
-        Spacer(Modifier.height(if (low) 14.dp else 20.dp))
-        val answers = m.answers.filterIsInstance<Answer>()
-        val cancel = Answer(tr("Cancel"), !m.busy, false) { m.dismiss() }
-        val measurer = rememberTextMeasurer()
-        val half = with(LocalDensity.current) { ((width - edge * 2 - 8.dp) / 2 - 24.dp).toPx() }              // what a button has for its words when two share the row
-        val short = (answers + cancel).all { measurer.measure(it.text, AnswerText, maxLines = 1).size.width <= half }
-        if (answers.size == 1 && short) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AnswerButton(cancel, main = false, Modifier.weight(1f)) { cancel.run() }
-            AnswerButton(answers[0], main = true, Modifier.weight(1f)) { if (m.open) answers[0].run() }
-        } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            answers.forEachIndexed { i, a -> AnswerButton(a, main = i == 0, Modifier.fillMaxWidth()) { if (m.open) a.run() } }
-            AnswerButton(cancel, main = false, Modifier.fillMaxWidth()) { cancel.run() }
+        Answers(m, low, tight, width - edge * 2)
+    }) { (words, answers), c ->              // one layout for both ways, so that a field keeps the keyboard when it changes from one to the other
+        if (tight) {
+            val a = answers.measure(Constraints(minWidth = minOf(widest[0], c.maxWidth / 2), maxWidth = c.maxWidth / 2, maxHeight = c.maxHeight)).also { widest[0] = it.width }
+            val w = words.measure(Constraints.fixedWidth((c.maxWidth - a.width - 8.dp.roundToPx()).coerceAtLeast(0)).copy(maxHeight = c.maxHeight))
+            val h = maxOf(a.height, w.height)
+            layout(c.maxWidth, h) { w.place(0, 0); a.place(c.maxWidth - a.width, (h - a.height) / 2) }
+        } else {
+            val gap = (if (low) 14.dp else 20.dp).roundToPx()
+            val a = answers.measure(Constraints.fixedWidth(c.maxWidth).copy(maxHeight = c.maxHeight))
+            val w = words.measure(Constraints.fixedWidth(c.maxWidth).copy(maxHeight = (c.maxHeight - a.height - gap).coerceAtLeast(0)))
+            layout(c.maxWidth, w.height + gap + a.height) { w.place(0, 0); a.place(0, w.height + gap) }
         }
     }
+}
+
+/** A question's answers: in a row where they fit, and one above the other where they don't. In a [tight] place the main one is above the rest. */
+@Composable
+private fun Answers(m: Modal, low: Boolean, tight: Boolean, width: Dp) {
+    val given = m.answers.filterIsInstance<Answer>()
+    val all = given + Answer(tr("Cancel"), !m.busy, false) { m.dismiss() }
+    val button = @Composable { a: Answer, modifier: Modifier -> AnswerButton(a, main = a === all[0], modifier) { if (m.open) a.run() } }
+    if (tight) {
+        Column(Modifier.width(IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            button(all[0], Modifier.weight(1f, fill = false).fillMaxWidth())
+            Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(6.dp)) { all.drop(1).forEach { button(it, Modifier.weight(1f)) } }
+        }
+        return
+    }
+    val measurer = rememberTextMeasurer()
+    val share = with(LocalDensity.current) { ((width - 8.dp * (all.size - 1)) / all.size - 24.dp).toPx() }              // what each has for its words when they share a row
+    if ((low || given.size == 1) && all.all { measurer.measure(it.text, AnswerText, maxLines = 1).size.width <= share })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { all.asReversed().forEach { button(it, Modifier.weight(1f)) } }
+    else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { all.forEach { button(it, Modifier.fillMaxWidth()) } }
 }
 
 /** What's wrong with what a field has in it, said under the field. Where there's little room, the rest moves up for it. */
@@ -179,7 +207,7 @@ private fun AnswerButton(a: Answer, main: Boolean, modifier: Modifier, onClick: 
 }
 
 @Composable
-private fun SheetCard(m: Modal, card: Modifier, narrow: Boolean, tallest: Dp) {
+private fun SheetCard(m: Modal, card: Modifier, narrow: Boolean, tight: Boolean, tallest: Dp) {
     val scope = rememberCoroutineScope()
     val pull = remember { Animatable(0f) }
     var height by remember { mutableIntStateOf(0) }
@@ -192,9 +220,9 @@ private fun SheetCard(m: Modal, card: Modifier, narrow: Boolean, tallest: Dp) {
         translationY = (1f - m.level.value) * (size.height + 80.dp.toPx() + if (narrow) 0f else 120.dp.toPx()) + pull.value
     }.shadow(36.dp, shape, ambientColor = Color(0x66000000), spotColor = Color(0x66000000)).then(card).clip(shape).background(look.pop).border(0.6.dp, look.sep, shape)) {
         Column(Modifier.fillMaxWidth().then(drag)) {
-            Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 7.dp).size(38.dp, 5.dp).clip(CircleShape).background(look.fill2))
+            if (!tight) Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 7.dp).size(38.dp, 5.dp).clip(CircleShape).background(look.fill2))
             InBar {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = if (tight) 2.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     BarText(tr("Cancel"), filled = false) { m.dismiss() }
                     Text(m.title, style = Type.headline, color = look.text, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
                     m.answers.filterIsInstance<Answer>().firstOrNull()?.let { a -> BarText(a.text, filled = true, enabled = a.enabled) { if (m.open) a.run() } }
@@ -202,7 +230,7 @@ private fun SheetCard(m: Modal, card: Modifier, narrow: Boolean, tallest: Dp) {
             }
         }
         m.content?.let {
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState(), flingBehavior = gliding()).padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 26.dp)
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState(), flingBehavior = gliding()).padding(start = 22.dp, end = 22.dp, top = if (tight) 4.dp else 12.dp, bottom = if (tight) 8.dp else 26.dp)
                 .windowInsetsPadding(if (narrow) WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom) else WindowInsets(0)), content = it)
         }
     }
