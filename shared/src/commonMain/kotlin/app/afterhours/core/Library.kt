@@ -421,8 +421,11 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         return s
     }
 
-    /** Adds a show from a feed, an Apple Podcasts link or the show's website. */
-    suspend fun addByLink(url: String): Show = withContext(Dispatchers.Default) { _ready.first { it }; add(url) }
+    /** Adds a show from a feed, an Apple Podcasts link or the show's website. Whatever goes wrong with it comes as a [FetchException]. */
+    suspend fun addByLink(url: String): Show = withContext(Dispatchers.Default) {
+        _ready.first { it }
+        try { add(url) } catch (e: Exception) { throw if (e is CancellationException || e is FetchException) e else FetchException("Couldn’t add that show.") }
+    }
 
     private suspend fun add(url: String): Show {
         if (Video.handles(url)) return addVideo(url)

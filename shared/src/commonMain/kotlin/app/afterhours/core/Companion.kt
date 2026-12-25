@@ -5,6 +5,7 @@ import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.encodeURLParameter
 import io.ktor.utils.io.readAvailable
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.*
 
@@ -25,8 +26,14 @@ object Paired {
 
     suspend fun ping(): JsonObject = Json.parseToJsonElement(Net.fetch(url("/api/nex/ping"), 1 shl 16).text).jsonObject
 
+    /** Asks the computer for something. Says so when it isn't there, or something else answers for it, such as the sign-in page of a café's Wi-Fi. */
+    suspend fun <T> ask(question: suspend () -> T): T = try { question() } catch (e: Exception) {
+        throw if (e is CancellationException || (e is FetchException && e !is NoAnswer)) e
+        else NoAnswer("Couldn’t reach your computer. Check that both are on the same Wi-Fi and that phone access is on.")
+    }
+
     /** Reads a stream of JSON lines as the computer sends them (captions and downloads take a while). */
-    suspend fun lines(u: String, each: (JsonObject) -> Unit) {
+    suspend fun lines(u: String, each: (JsonObject) -> Unit): Unit = ask {
         Net.client.prepareGet(u) { timeout { requestTimeoutMillis = 6 * 3_600_000L; socketTimeoutMillis = 15 * 60_000L } }.execute { response ->
             val ch = response.bodyAsChannel()
             var pending = ByteArray(0)                 // bytes, so a character split between two reads stays whole
@@ -75,8 +82,9 @@ class RemoteVideo : VideoBridge {
     override val available: Boolean get() = Paired.ready
     override val needs = "Video podcasts come from your computer: connect it in Settings › Your computer."
     override fun handles(url: String) = VIDEO_SITES.containsMatchIn(url)
-    override suspend fun feed(url: String, sid: String): FeedInfo =
+    override suspend fun feed(url: String, sid: String): FeedInfo = Paired.ask {
         json.decodeFromString(FeedInfo.serializer(), Net.fetch(Paired.url("/api/nex/video/feed", "url" to url, "sid" to sid), 8 shl 20).text)
+    }
     override suspend fun audio(url: String, status: (String, Float) -> Unit): String {
         var file = ""
         Paired.lines(Paired.url("/api/nex/video/prepare", "url" to url)) { o ->
@@ -87,8 +95,9 @@ class RemoteVideo : VideoBridge {
         if (file.isBlank()) throw FetchException("Couldn’t get this video’s audio.")
         return Paired.url("/api/nex/file/$file")
     }
-    override suspend fun search(query: String, limit: Int): List<VideoHit> =
+    override suspend fun search(query: String, limit: Int): List<VideoHit> = Paired.ask {
         json.decodeFromString(ListSerializer(VideoHit.serializer()), Net.fetch(Paired.url("/api/nex/video/search", "q" to query, "limit" to "$limit"), 4 shl 20).text)
+    }
 }
 
 /** The video sites AfterhoursNex plays as audio. */

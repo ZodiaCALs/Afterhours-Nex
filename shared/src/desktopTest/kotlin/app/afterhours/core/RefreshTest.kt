@@ -47,6 +47,7 @@ class RefreshTest {
     @Volatile private var lastAnswer = "nothing"                 // the connection goes after the answer about this one
     private val looked = CopyOnWriteArrayList<String>()          // what it has been asked for
     @Volatile private var mood = ""
+    @Volatile private var computer = ""                          // what the paired computer says
     private val called = Semaphore(0)                            // the slow feed has been asked for
     private val answer = Semaphore(0)                            // and may answer
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -61,6 +62,11 @@ class RefreshTest {
                 for (i in items downTo 1) append("<item><title>No. $i</title><guid>g$i</guid><pubDate>2024-01-0${i}T08:00:00Z</pubDate><enclosure url=\"/$i.mp3\" type=\"audio/mpeg\"/></item>")
                 append("<item><title>No. 1, listed twice</title><guid>g1</guid><enclosure url=\"/1.mp3\" type=\"audio/mpeg\"/></item></channel></rss>")
             }.encodeToByteArray()
+            x.sendResponseHeaders(200, body.size.toLong()); x.responseBody.use { it.write(body) }
+        }
+        createContext("/api/nex/video") { x ->                  // the paired computer, or whatever has its address
+            if (!connected) { x.close(); return@createContext }
+            val body = computer.encodeToByteArray()
             x.sendResponseHeaders(200, body.size.toLong()); x.responseBody.use { it.write(body) }
         }
         createContext("/slow.xml") { x ->
@@ -343,6 +349,51 @@ class RefreshTest {
             assertEquals("It needs a computer.", answerTo { Peek.feed("$site/watch/alone") })
             assertEquals("Afterhours couldn’t find a feed or any episodes on that page.", answerTo { lib.addByLink("$site/page") }, "any other page is what it was")
             assertEquals("$site/feed.xml", lib.addByLink("$site/watch/with-a-feed").feedUrl, "a page that links to the show's feed needs nothing else")
+        } finally { Video.bridge = null }
+    }
+
+    @Test fun aComputerThatIsNotThereIsSaidSo() = runBlocking {
+        val bridge = RemoteVideo()
+        val films = "https://www.youtube.com/playlist?list=1"
+        Video.bridge = bridge
+        Paired.link = "$site/?key=k"
+        try {
+            val lib = Library(shelf(), scope)
+            lib.load()
+            suspend fun answerTo(look: suspend () -> Unit) = try { look(); null } catch (e: FetchException) { e.message }
+            val away = "Couldn’t reach your computer. Check that both are on the same Wi-Fi and that phone access is on."
+            suspend fun allSayAway(why: String) {
+                assertEquals(away, answerTo { lib.addByLink(films) }, why)
+                assertEquals(away, answerTo { Peek.feed(films) }, why)
+                assertEquals(away, answerTo { bridge.audio(films) { _, _ -> } }, why)
+                assertEquals(away, answerTo { bridge.search("films", 6) }, why)
+            }
+            computer = "<html><body>Welcome! Sign in to use the Wi-Fi.</body></html>"
+            allSayAway("something else has its address")
+            connected = false
+            allSayAway("nobody answers")
+            connected = true
+            computer = """{"error":"Install yt-dlp on this computer to play videos as audio."}"""
+            assertEquals("Install yt-dlp on this computer to play videos as audio.", answerTo { bridge.audio(films) { _, _ -> } }, "its own words, when it has some")
+            computer = Json.encodeToString(FeedInfo.serializer(), FeedInfo("Films", "Someone", "", "", films, listOf(Episode(id = "v", sid = "", title = "A film", url = "https://youtu.be/1"))))
+            val show = lib.addByLink(films)
+            assertEquals("Films" to "video", show.title to show.source)
+            assertEquals(1, lib.episodes.value[show.sid]?.size)
+        } finally { Video.bridge = null; Paired.link = "" }
+    }
+
+    @Test fun whateverGoesWrongWithALinkIsSaid() = runBlocking {
+        Video.bridge = object : VideoBridge {
+            override val available = true
+            override fun handles(url: String) = "/watch" in url
+            override suspend fun feed(url: String, sid: String) = throw IllegalStateException("anything at all")
+            override suspend fun audio(url: String, status: (String, Float) -> Unit) = throw IllegalStateException()
+            override suspend fun search(query: String, limit: Int) = emptyList<VideoHit>()
+        }
+        try {
+            val lib = Library(shelf(), scope)
+            lib.load()
+            assertEquals("Couldn’t add that show.", try { lib.addByLink("$site/watch/1"); null } catch (e: FetchException) { e.message })
         } finally { Video.bridge = null }
     }
 }
