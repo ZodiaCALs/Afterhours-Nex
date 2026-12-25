@@ -501,6 +501,7 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         saveShows()
         if (eps.isNotEmpty()) setEpisodes(show.sid, eps)
         show.preset?.let { removed = removed - it; saveRemoved() }
+        if (show.status == "pending") startSetup()       // it hadn't been found yet, and the search may be over
         return show
     }
 

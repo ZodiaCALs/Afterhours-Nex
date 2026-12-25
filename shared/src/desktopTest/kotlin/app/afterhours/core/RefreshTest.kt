@@ -173,6 +173,18 @@ class RefreshTest {
         Unit
     }
 
+    @Test fun looksForAShowThatWasBroughtBack() = runBlocking {
+        listed = setOf(personal, composer)
+        val lib = justInstalled("takeitpersonal", "composer")
+        lib.remove("p-composer")
+        lib.startSetup()
+        soon { lib.setup.first { !it.running && it.total > 0 } }
+        assertEquals(mapOf(personal to "ready"), lib.states())
+        lib.undoRemove()
+        soon { lib.shows.first { l -> l.size == 2 && l.all { it.status == "ready" } } }
+        Unit
+    }
+
     @Test fun keepsAFeedThatDoesNotAnswerToday() = runBlocking {
         val lib = Library(shelf(Show(sid = "s", title = "Moody", feedUrl = "$site/moody.xml", link = "$site/player")), scope)
         lib.load()
