@@ -61,7 +61,7 @@ def texts(limit=60):
             if x and x not in seen: seen.append(x)
     say("  on screen:", " | ".join(s.replace("\n", " ")[:60] for s in seen[:limit])); return seen
 def media():
-    o = shell("dumpsys media_session"); m = [l.strip() for l in o.split("\n") if "state=PlaybackState" in l or ("description=" in l and "size=" in l)]
+    o = shell("dumpsys media_session"); parts = re.split(r"\n(?=\s{4,8}\S.*\(userId=\d+\)\s*\n)", o); m = [l.strip() for part in parts if PKG in part.split("\n")[0] or "package=" + PKG in part for l in part.split("\n") if "state=PlaybackState" in l or ("description=" in l and "size=" in l)]
     return re.sub(r"state=(\w+)\((\d)\)", r"state=\1", re.sub(r"state=(\d)\b", lambda x: "state=" + {"3": "PLAYING", "2": "PAUSED", "6": "BUFFERING"}.get(x.group(1), x.group(1)), " // ".join(m[:2])))[:330]
 def crashes(tag):
     o = sh("logcat", "-d", "-v", "brief"); lines = o.split("\n")
@@ -70,7 +70,7 @@ def crashes(tag):
     trace = "\n".join(re.sub(r"^E/AndroidRuntime\(\s*\d+\): ?", "", l) for l in bad)
     if trace and os.path.exists("apk/mapping.txt"):
         open("trace.txt", "w").write(trace); say(subprocess.run([os.environ["ANDROID_HOME"] + "/cmdline-tools/latest/bin/retrace", "apk/mapping.txt", "trace.txt"], capture_output=True, text=True).stdout[:9000])
-    odd = [l for l in lines if re.search(r"W/System.err|StrictMode|ExoPlayerImplInternal|ForegroundServiceDidNotStart|MediaSessionService|OpenGLRenderer.*(rror|ailed)", l)]; [say("  noted:", l[:230]) for l in odd[:14]]
+    odd = [l for l in lines if re.search(r"W/System.err|StrictMode|ExoPlayerImplInternal|ForegroundService|OpenGLRenderer.*(rror|ailed)|" + PKG + r".*(not allowed|denied|Exception)", l) and "SLF4J" not in l and "MediaSessionService" not in l]; [say("  noted:", l[:230]) for l in odd[:14]]
     sh("logcat", "-c")
 def size(w, h, d): shell("wm size %dx%d" % (w, h)); shell("wm density %d" % d); nap(3)
 def screen():
@@ -78,6 +78,8 @@ def screen():
     d = int(re.findall(r"\d+", shell("wm density"))[-1]); m = re.search(r"cur=(\d+)x(\d+)", shell("dumpsys window displays | grep cur=")); w, h = int(m.group(1)), int(m.group(2)); return w, h, w * 160 / d, h * 160 / d
 def go(name, then=2):
     """To one of the app's places, by the sidebar, the tabs along the top or the ones at the bottom, whichever this window has."""
+    n = nodes(); shut = find("Close Now Playing", among=n)
+    if shut: press(shut, 1.5)
     w, h, dw, dh = screen()
     where = (lambda b: b[2] < w * 0.32) if dw >= 840 and dh >= 480 else (lambda b: b[3] < h * 0.16) if dw >= 600 else (lambda b: b[1] > h * 0.84)
     if name == "Settings" and dw < 840: go("Listen Now"); return tap(name, then=then)
@@ -87,37 +89,51 @@ def ready():
     for _ in range(300):
         if shell("getprop sys.boot_completed").strip() == "1": break
         nap(2)
-    shell("settings put system accelerometer_rotation 0; settings put system user_rotation 0; svc power stayon true; settings put secure immersive_mode_confirmations confirmed; settings put global hide_error_dialogs 0"); key(82); shell("wm dismiss-keyguard"); nap(6)
+    shell("settings put system accelerometer_rotation 0; settings put system user_rotation 0; svc power stayon true; settings put secure immersive_mode_confirmations confirmed; settings put global hide_error_dialogs 1"); key(82); shell("wm dismiss-keyguard"); nap(6)
+    for _ in range(40):              # until it has calmed down after starting
+        if float((shell("cat /proc/loadavg").split() or ["9"])[0]) < 3: break
+        nap(4)
+    key(3, 3); unblock()
     say("Android", shell("getprop ro.build.version.release").strip(), "API", shell("getprop ro.build.version.sdk").strip(), "screen", screen())
+def unblock():
+    """Closes "… isn't responding", should Android show it for its own launcher."""
+    for _ in range(3):
+        n = nodes()
+        if not any("responding" in x.get("text", "") for x in n): return
+        say("  in the way:", [x.get("text") for x in n if "responding" in x.get("text", "")]); b = find("Close app", among=n) or find("Wait", among=n); press(b, 2) if b else None
+def turn(r):
+    shell("settings put system accelerometer_rotation 0; settings put system user_rotation %d; cmd window user-rotation lock %d 2>/dev/null || wm user-rotation lock %d 2>/dev/null || wm set-user-rotation lock %d" % (r, r, r, r)); nap(5); say("  turned:", screen())
 def install(apk): sh("uninstall", PKG); say("install:", sh("install", "-r", apk, t=300).strip().split("\n")[-1])
 def start(then=4): o = shell("am start -W -n " + ACT); nap(then); return " ".join(o.split())
 
 # ---- used by hand, with real shows from the internet ----
 def walk():
     install(NEW); sh("logcat", "-c"); w, h, dw, dh = screen(); big = dw >= 840
-    say(start(1.2)); shot("01-opening"); nap(9); shot("02-first-moments")
+    subprocess.Popen(["adb", "shell", "am start -W -n " + ACT], stdout=subprocess.DEVNULL); [shot("01-opening-%d" % i) for i in range(9)]; nap(5); shot("02-first-moments")
     for i in range(12): nap(10); (texts(12) if i in (3, 7) else None)
     shot("03-home"); texts(80); crashes("first launch")
     go("Library", 3); shot("04-library"); names = texts(70)
     if big: head = find("Your shows", where=lambda b: b[2] < w * 0.32); shell("input tap %d %d" % (head[0] + 90, head[3] + 34 * w / dw)) if head else say("  no list of shows")
     else: shell("input tap %d %d" % (w * 0.27, h * 0.36))
-    nap(6); shot("05-show"); texts(40)
+    nap(6); shot("05-show"); on = nodes(); texts(40); row = next((box(n) for n in on if re.match(r"^\d+ min$", n.get("text", "")) and box(n)[1] > h * 0.45), None); say("  a row to try:", row)
     if not tap("Latest episode", part=True, then=2): tap("Play", part=True, then=2)
     for _ in range(4): nap(4); say("  media:", media())
     shot("06-playing"); crashes("playing")
-    b = find("Forward 30 seconds", last=True); u = w / dw
+    b = find("Forward 30 seconds", last=True); u = w / dw; player = b[1] - 12 * u if b else h
     if b: shell("input tap %d %d" % (b[0] - (250 if dw > 700 else 130) * u, (b[1] + b[3]) // 2)); nap(3)
     shot("07-now-playing"); on = nodes(); say("  buttons:", [n.get("content-desc") for n in on if n.get("content-desc")])
     for name, pic in (("Up Next", "08-up-next"), ("About this episode", "09-notes"), ("Captions", "09-captions")):
         b = find(name, among=on)
         if b: press(b, 2.2); shot(pic)
         if not big: on = nodes()
-    b = find("Forward 30 seconds", last=True, among=on); say("  before +30:", media()); press(b, 3) if b else None; say("  after +30:", media())
+    tap("Translate", part=True, then=2); shot("09-tall-menu"); key(4, 1.5)
+    b = find("Forward 30 seconds", last=True); say("  before +30:", media()); press(b, 3) if b else None; say("  after +30:", media())
     shell("cmd statusbar expand-notifications"); nap(2.5); shot("10-media-controls"); shell("cmd statusbar collapse"); nap(1)
     key(127, 2); say("  paused:", media()); key(4, 1.5); shot("11-back-on-the-show")
-    x, y = w * (0.66 if big else 0.5), h * 0.7
+    x = w * (0.66 if big else 0.5); r = find("Episodes", last=True); y = min((r[3] if r else h * 0.5) + 60 * u, player - 40 * u)
     shell("input swipe %d %d %d %d 900" % (x, y, x, y)); nap(1.6); shot("12-held"); texts(40); key(4, 1.2)
-    shell("input swipe %d %d %d %d 300" % (x, y, x + 110 * u, y)); nap(1.2); shot("13-swiped"); shell("input swipe %d %d %d %d 200" % (x + 110 * u, y, x, y)); nap(1)
+    shell("input swipe %d %d %d %d 300" % (x, y, x + 110 * u, y)); nap(1.2); shot("13-swiped"); shell("input tap %d %d" % (x + 60 * u, y)); nap(1.2); shot("13-tapped-shut")
+    shell("input swipe %d %d %d %d 300" % (x, y, x + 110 * u, y)); nap(1.2)
     shell("input swipe %d %d %d %d 260" % (x, h * 0.75, x, h * 0.25)); nap(2); shot("14-scrolled")
     # an episode's page, and half-way back from it under a finger
     shell("input tap %d %d" % (x, h * 0.55)); nap(3); shot("15-episode"); texts(24)
@@ -130,21 +146,27 @@ def walk():
             q = (b[0] + 90, b[3] + 90 * u); shell("input swipe %d %d %d %d 900" % (q * 2)); nap(1.6); shot("17-show-menu")
             if tap("Open in a new window", part=True, then=5): shot("17-new-window"); say("  windows:", shell("dumpsys activity activities | grep -c 'Hist .*afterhoursnex/app.afterhours.android.MainActivity'").strip()); start(2)
     go("Discover", 7); shot("18-discover"); texts(30)
-    go("Radio", 10); shot("19-radio"); texts(30); b = find("Find a station", part=True)
-    shell("input tap %d %d" % (w * (0.55 if big else 0.4), (b[3] if b else h * 0.36) + 70 * u)); nap(9); say("  station:", media()); shot("20-station")
+    go("Radio", 10); shot("19-radio"); texts(30); b = find("Listen")
+    if b: press(b, 9); say("  station:", media()); shot("20-station")
+    b = find("Pause", last=True)
+    if b: shell("input tap %d %d" % (b[0] - (250 if dw > 700 else 130) * u, (b[1] + b[3]) // 2)); nap(3); shot("20-station-playing"); say("  buttons:", [n.get("content-desc") for n in nodes() if n.get("content-desc")])
     go("Search", 2); b = next((box(n) for n in nodes() if n.get("class", "").endswith("EditText")), None)
     if b: press(b, 1.5); shell("input text lighthouse"); key(66, 8); shot("21-search"); texts(30)
     go("Settings", 2); shot("22-settings"); tap("Captions", then=2); shot("22-settings-captions"); crashes("the walk"); key(127)
     say(shell("dumpsys meminfo %s | grep -E 'TOTAL PSS|TOTAL  |Native Heap|Dalvik Heap|Graphics' | head -8" % PKG))
+    # the play button once the app is closed, with a station last
+    key(3, 2); shell("am kill " + PKG); nap(2); say("  closed:", repr(shell("pidof " + PKG).strip())); key(126, 9); say("  the play button, with the app closed after a station:", media()); key(127, 2); start(3); shot("22-back-after-a-station")
     # turned, dark, in Japanese; then closed and opened again
-    go("Listen Now"); shell("settings put system user_rotation 1"); nap(4); shot("23-turned"); go("Library", 2.5); shot("23-turned-library"); shell("settings put system user_rotation 0"); nap(3); go("Listen Now")
+    go("Listen Now"); turn(1); shot("23-turned"); go("Library", 2.5); shot("23-turned-library"); tap("Pause", last=True, then=1) if "PLAYING" in media() else None
+    b = find("Up Next", last=True); shell("input tap %d %d" % (w * 0.3, (b[1] + b[3]) // 2)) if b else None; nap(3); shot("23-turned-playing"); turn(0); go("Listen Now")
     shell("cmd uimode night yes"); nap(3); shot("24-dark"); shell("cmd uimode night no"); nap(2)
     if int(shell("getprop ro.build.version.sdk")) >= 33: say(shell("cmd locale set-app-locales %s --locales ja" % PKG)); nap(4); shot("25-japanese"); shell("cmd locale set-app-locales %s --locales ''" % PKG); nap(3)
     key(3, 3); shot("26-home-screen"); say(" ".join(shell("cmd shortcut get-shortcuts --user 0 --flags 1 %s | grep -oE 'id=[a-z]+'" % PKG).split()))
     shell("am force-stop " + PKG); nap(1); say(start(3)); shot("27-reopened"); texts(30)
     if big: size(1080, 2340, 420); shell("am force-stop " + PKG); start(5); shot("28-phone-home"); go("Library"); shot("28-phone-library"); shell("wm size reset; wm density reset"); nap(4)
     # from outside: a link, and the play button once the app is closed
-    say(" ".join(shell("am start -W -a android.intent.action.VIEW -d 'feed://feeds.simplecast.com/54nAGcIl' " + PKG).split())); nap(9); shot("29-link"); texts(24)
+    say(" ".join(shell("am start -a android.intent.action.VIEW -d 'feed://feeds.simplecast.com/54nAGcIl' " + PKG).split())); nap(12); shot("29-link"); texts(24); b = next((box(n) for n in nodes() if re.match(r"^\d+ min$", n.get("text", ""))), None)
+    if b: press(b, 8); say("  an episode of the previewed show:", media()); key(127, 2)
     key(3, 2); shell("am kill " + PKG); nap(2); say("  closed:", repr(shell("pidof " + PKG).strip())); key(126, 9); say("  the play button, with the app closed:", media()); crashes("the end"); say("running:", shell("pidof " + PKG).strip())
 
 # ---- the same big shelf in both versions: how soon it opens, how smoothly it scrolls ----
@@ -172,8 +194,92 @@ def fill():
     say("  shelf:", shell("mkdir -p {0} && rm -rf {0}/* && cp /data/local/tmp/shelf/* {0}/ && chown -R {1}:{1} /data/data/{2}/files && restorecon -R /data/data/{2}/files; ls {0} | wc -l".format(d, uid, PKG)).strip(), "files")
 def opens(label, n):
     times = []
-    for _ in range(n): shell("am force-stop " + PKG); nap(1.5); m = re.search(r"TotalTime: (\d+)", start(3)); times += [int(m.group(1))] if m else []
-    times.sort(); say("OPENS   %-28s median %s ms of %s" % (label, times[len(times) // 2] if times else "?", times))
+    for _ in range(n):
+        shell("am force-stop " + PKG); nap(2); o = start(4); m = re.search(r"TotalTime: (\d+)", o)
+        if m and "MainActivity" in o: times.append(int(m.group(1)))
+        else: say("   ", o[:200])
+    times.sort(); say("OPENS   %-24s median %s ms of %s" % (label, times[len(times) // 2] if times else "?", times)); return times
+def seen(label, n):
+    """How long from the tap until the page is all there, and until it first shows something of its own: from a film of the screen."""
+    whole, first = [], []
+    for k in range(n):
+        shell("am force-stop " + PKG); key(3, 3); film = subprocess.Popen(["adb", "shell", "screenrecord --size 640x400 --bit-rate 6000000 --time-limit 9 /sdcard/r.mp4"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); nap(2)
+        shell("am start -n " + ACT); film.wait(timeout=60); nap(1); sh("pull", "/sdcard/r.mp4", "r.mp4")
+        at = [float(x.split(",")[0]) for x in subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "frame=pts_time", "-of", "csv=p=0", "r.mp4"], capture_output=True, text=True).stdout.split() if x.split(",")[0]]
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", "r.mp4", "-vf", "crop=iw:ih-24:0:16,scale=160:100,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"], capture_output=True).stdout; f = [raw[i:i + 16000] for i in range(0, len(raw) - 15999, 16000)]
+        if len(f) < 3 or len(at) < len(f): say("    no film:", len(f), len(at)); continue
+        off = lambda a, b: sum(abs(x - y) > 14 for x, y in zip(a, b)) / 160.0        # the share of the picture that's different, in percent
+        was = [off(x, f[0]) for x in f]; end = [off(x, f[-1]) for x in f]; go_ = next((t for t, x in zip(at, was) if x > 2), None); last = max((i for i, x in enumerate(end) if x >= 1.5), default=-1) + 1
+        done = at[last] if last < len(f) else None; mid = next((t for t, a, b in zip(at, was, end) if b < 25 and a > 2), None)
+        if go_ is None or done is None: say("    unclear film"); continue
+        whole.append(round((done - go_) * 1000)); first.append(round((mid - go_) * 1000)) if mid else None
+        if k == 0: say("    film, share still different from the end:", " ".join("%d:%d" % ((t - go_) * 1000, x) for t, x in zip(at, end) if t >= go_)[:900])
+    whole.sort(); first.sort(); say("SEEN    %-24s all there after %s ms of %s; most of it after %s ms of %s" % (label, whole[len(whole) // 2] if whole else "?", whole, first[len(first) // 2] if first else "?", first))
+
+# ---- where the time goes as the app opens ----
+def names():
+    """What R8 calls things, and what they're called in the code."""
+    cls, met, cur = {}, {}, None
+    if not os.path.exists("apk/mapping.txt"): return cls, met
+    for l in open("apk/mapping.txt", encoding="utf-8"):
+        if l[0] in "# \n" and not l.startswith("    "): continue
+        if not l.startswith(" "): a, _, b = l.strip().rstrip(":").partition(" -> "); cls[b] = a; cur = b
+        elif cur and "(" in l:
+            m = re.match(r"\s+(?:\d+:\d+:)?\S+ ([^\s(]+)\(.*\)(?::\d+(?::\d+)?)? -> (\S+)", l)
+            if m: met.setdefault((cur, m.group(2)), []).append(m.group(1))
+    return cls, met
+def sampled(path, label, cls, met):
+    """Reads Android's own record of what the main thread was in, sampled, and prints it as a tree."""
+    raw = open(path, "rb").read(); cut = raw.index(b"*end\n") + 5; head = raw[:cut].decode("utf-8", "replace"); body = raw[cut:]
+    threads = dict(l.split("\t", 1) for l in head.split("*threads\n")[1].split("*methods")[0].strip().split("\n")); ms = {}
+    for l in head.split("*methods\n")[1].split("*end")[0].strip().split("\n"):
+        q = l.split("\t")
+        if len(q) >= 3:
+            c = cls.get(q[1], q[1]); r = met.get((q[1], q[2])); r = sorted(set(r), key=r.index) if r else [q[2]]; n = r[-1] if "." in r[-1] else c.split(".")[-1] + "." + r[-1]; ms[int(q[0], 16)] = (n if n.count(".") < 3 else ".".join(n.split(".")[-2:])).replace("access$", "")
+    import struct
+    ver, off = struct.unpack("<HH", body[4:8]); size = struct.unpack("<H", body[16:18])[0] if ver >= 3 else 10; main = next((int(k) for k, v in threads.items() if v == "main"), None)
+    root = {"n": "main", "t": 0, "c": {}}; stack = [(root, 0)]; last = 0; own = {}; lines = [0]; sys.setrecursionlimit(20000)
+    for i in range(off, len(body) - size + 1, size):
+        th, mid = struct.unpack("<HI", body[i:i + 6]); wall = struct.unpack("<I", body[i + size - 4:i + size])[0]
+        if th != main: continue
+        act = mid & 3; mid &= ~3; last = max(last, wall)
+        if act == 0:
+            name = ms.get(mid, hex(mid)); node = stack[-1][0]["c"].setdefault(name, {"n": name, "t": 0, "c": {}}); stack.append((node, wall))
+        elif len(stack) > 1: node, was = stack.pop(); node["t"] += wall - was
+    while len(stack) > 1: node, was = stack.pop(); node["t"] += last - was
+    def walk(n, d):
+        for k in sorted(n["c"].values(), key=lambda k: -k["t"]):
+            if k["t"] < 12_000 or lines[0] > 260: break
+            lines[0] += 1
+            # a long run of calls that only pass things on takes one line
+            chain = [k["n"]]; x = k
+            while len(x["c"]) and max(c["t"] for c in x["c"].values()) > 0.93 * x["t"]: x = max(x["c"].values(), key=lambda c: c["t"]); chain.append(x["n"])
+            say("    %6.0f %s%s" % (k["t"] / 1000, "  " * d, " > ".join(chain if len(chain) < 5 else chain[:2] + ["…%d…" % (len(chain) - 4)] + chain[-2:])[:230])); walk(x, d + 1)
+    say("TREE   ", label, "main thread, ms (sampling slows everything down)"); walk(root, 0)
+    mine = {}
+    def total(n, seen_):
+        for k in n["c"].values():
+            own[k["n"]] = own.get(k["n"], 0) + k["t"] - sum(c["t"] for c in k["c"].values())
+            if k["n"] not in seen_: mine[k["n"]] = mine.get(k["n"], 0) + k["t"]; total(k, seen_ | {k["n"]})
+            else: total(k, seen_)
+    total(root, frozenset()); say("  most, with what they call:"); [say("    %6.0f %s" % (t / 1000, n)) for n, t in sorted(mine.items(), key=lambda x: -x[1])[:110]]
+    say("  most, by themselves:"); [say("    %6.0f %s" % (t / 1000, n)) for n, t in sorted(own.items(), key=lambda x: -x[1])[:60]]
+def traced(label, cls, met):
+    shell("am force-stop " + PKG); nap(2)
+    shell("rm -f /data/local/tmp/s.trace; am start -W --start-profiler /data/local/tmp/s.trace --sampling 1000 -n " + ACT, t=120); nap(7); shell("am profile stop " + PKG); nap(4); sh("pull", "/data/local/tmp/s.trace", "s.trace")
+    try: sampled("s.trace", label, cls, met)
+    except Exception as e: say("  no sampled record:", repr(e), shell("ls -l /data/local/tmp/"))
+    shell("am force-stop " + PKG); nap(2); shell("rm -f /data/misc/perfetto-traces/s; perfetto --background -o /data/misc/perfetto-traces/s -t 9s -b 64mb --app %s sched freq gfx view wm am dalvik res ss" % PKG); nap(1.5); shell("am start -W -n " + ACT); nap(10); sh("pull", "/data/misc/perfetto-traces/s", "s.pftrace")
+    if not os.path.exists("trace_processor"): subprocess.run("curl -sL -o trace_processor https://get.perfetto.dev/trace_processor && chmod +x trace_processor", shell=True)
+    q = """CREATE TABLE app AS SELECT p.upid AS upid, IFNULL(p.start_ts, (SELECT MIN(s.ts) FROM slice s JOIN thread_track t ON s.track_id = t.id JOIN thread h USING (utid) WHERE h.upid = p.upid)) AS t0 FROM process p WHERE p.name LIKE '%afterhoursnex' OR p.upid IN (SELECT upid FROM thread WHERE name LIKE '%afterhoursnex') ORDER BY 2 DESC LIMIT 1;
+CREATE TABLE ts AS SELECT s.ts AS ts, s.dur AS dur, s.name AS name, s.depth AS depth, (s.ts - app.t0) / 1000000 AS at, h.is_main_thread AS main, h.name AS thread FROM slice s JOIN thread_track t ON s.track_id = t.id JOIN thread h USING (utid) JOIN app USING (upid);
+CREATE TABLE first AS SELECT MIN(ts + dur) AS t FROM ts WHERE thread = 'RenderThread' AND name LIKE 'DrawFrame%';
+SELECT 'first frame drawn' AS what, ((SELECT t FROM first) - (SELECT t0 FROM app)) / 1e6 AS ms, 'after the process began' AS name
+UNION ALL SELECT * FROM (SELECT 'main thread ' || s.state || IFNULL(' io' || s.io_wait, ''), SUM(MIN(s.ts + s.dur, (SELECT t FROM first)) - s.ts) / 1e6, 'until then' FROM thread_state s JOIN thread h USING (utid) JOIN app USING (upid) WHERE h.is_main_thread AND s.ts < (SELECT t FROM first) GROUP BY 1)
+UNION ALL SELECT * FROM (SELECT 'busy ' || IFNULL(h.name, '?'), SUM(s.dur) / 1e6, 'until then' FROM sched s JOIN thread h USING (utid) JOIN app USING (upid) WHERE s.ts < (SELECT t FROM first) GROUP BY h.utid ORDER BY 2 DESC LIMIT 16)
+UNION ALL SELECT * FROM (SELECT 'main ' || at, dur / 1e6, SUBSTR('..............', 1, depth) || name FROM ts WHERE main AND dur > 6e6 AND depth < 12 AND ts < (SELECT t FROM first) + 1.5e9 ORDER BY ts)
+UNION ALL SELECT * FROM (SELECT 'render ' || at, dur / 1e6, SUBSTR('..............', 1, depth) || name FROM ts WHERE thread = 'RenderThread' AND dur > 9e6 AND depth < 5 AND ts < (SELECT t FROM first) + 1.5e9 ORDER BY ts);"""
+    open("q.sql", "w").write(q); o = subprocess.run(["./trace_processor", "-q", "q.sql", "s.pftrace"], capture_output=True, text=True, timeout=300); say("TRACE  ", label); [say("   ", l[:230]) for l in (o.stdout or o.stderr[-1500:]).split("\n")[:190]]
 def frames(into):
     """Android's own record of the last frames: how long the app's main thread worked on each, and how long each took altogether."""
     for part in shell("dumpsys gfxinfo %s framestats" % PKG).split("---PROFILEDATA---")[1::2]:
@@ -193,16 +299,19 @@ def scrolls(label):
             for _ in range(n): shell("input swipe %d %d %d %d 110" % (w * 0.62, h * a, w * 0.62, h * b)); nap(0.8); frames(f)
     q = lambda l, p: sorted(l)[min(len(l) - 1, int(len(l) * p))] if l else 0
     ui = [a for a, _ in f.values()]; al = [b for _, b in f.values()]
-    say("SCROLLS %-28s frames %d; main thread, ms a frame: middle %.1f, 90%% %.1f, 99%% %.1f, worst %.1f, over 16 ms: %.1f%%; whole frame: middle %.1f, 90%% %.1f, 99%% %.1f" % (label, len(f), q(ui, .5), q(ui, .9), q(ui, .99), max(ui or [0]), 100 * sum(u > 16 for u in ui) / max(1, len(ui)), q(al, .5), q(al, .9), q(al, .99)))
+    say("SCROLLS %-24s frames %d; main thread, ms a frame: middle %.1f, 90%% %.1f, 99%% %.1f, worst %.1f, over 16 ms: %.1f%%; whole frame: middle %.1f, 90%% %.1f, 99%% %.1f" % (label, len(f), q(ui, .5), q(ui, .9), q(ui, .99), max(ui or [0]), 100 * sum(u > 16 for u in ui) / max(1, len(ui)), q(al, .5), q(al, .9), q(al, .99)))
     o = shell("dumpsys gfxinfo " + PKG); say("        ", "; ".join(l.strip() for l in o.split("\n") if re.match(r"\s*(Total frames|Janky frames:|Number Slow UI|Number Missed Vsync)", l)))
-    shot("bench-" + label.replace(" ", "-")); m = re.search(r"TOTAL PSS:\s+(\d+)", shell("dumpsys meminfo " + PKG)); say("MEMORY  %-28s %s KB" % (label, m.group(1) if m else "?"))
+    shot("bench-" + label.replace(" ", "-")); m = re.search(r"TOTAL PSS:\s+(\d+)", shell("dumpsys meminfo " + PKG)); say("MEMORY  %-24s %s KB" % (label, m.group(1) if m else "?"))
 def bench(keys):
-    global wide; wide = 900; say(sh("root").strip()); nap(5); sh("wait-for-device"); shelf(keys); size(1280, 800, 160)
-    for apk, label in ((OLD, "1.2.0"), (NEW, "1.3.0"), (OLD, "1.2.0 again"), (NEW, "1.3.0 again")):
-        install(apk); start(6); fill(); opens(label + ", new", 7); scrolls(label + ", new")
-        shell("am broadcast -a androidx.profileinstaller.action.INSTALL_PROFILE %s/androidx.profileinstaller.ProfileInstallReceiver" % PKG); nap(3)
-        say("  compile:", shell("cmd package compile -m speed-profile -f " + PKG, t=240).strip(), "|", " ".join(shell("dumpsys package dexopt | grep -A3 '\\[%s\\]'" % PKG).split())[:260])
-        opens(label + ", compiled", 9); scrolls(label + ", compiled"); crashes(label)
+    global wide; wide = 900; say(sh("root").strip()); nap(5); sh("wait-for-device"); shelf(keys); size(1280, 800, 160); cls, met = names(); shell("cmd connectivity airplane-mode enable"); say("  offline:", shell("cmd connectivity airplane-mode").strip())
+    for again in ("", " again"):
+        for apk, label in ((OLD, "1.2.0"), (NEW, "1.3.0")):
+            install(apk); shell("pm grant %s android.permission.POST_NOTIFICATIONS" % PKG); start(8); fill()
+            if not again: opens(label + " just installed", 5)
+            shell("am broadcast -a androidx.profileinstaller.action.INSTALL_PROFILE %s/androidx.profileinstaller.ProfileInstallReceiver" % PKG); nap(3)
+            say("  compile:", shell("cmd package compile -m speed-profile -f " + PKG, t=240).strip()); fill()
+            opens(label + again, 9); seen(label + again, 5); scrolls(label + again); crashes(label)
+            if not again: fill(); traced(label, cls if apk == NEW else {}, met if apk == NEW else {})
 
 ready()
 if what == "speed": bench(re.findall(r'"key"\s*:\s*"([^"]+)"', open("shared/src/commonMain/kotlin/app/afterhours/core/CatalogData.kt").read()))
