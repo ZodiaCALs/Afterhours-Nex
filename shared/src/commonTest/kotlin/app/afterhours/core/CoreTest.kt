@@ -172,6 +172,13 @@ class CoreTest {
         assertEquals(stableId("e-", "abc"), stableId("e-", "abc"))
         assertTrue(stableId("e-", "abc") != stableId("e-", "abd"))
     }
+
+    @Test fun aStationSaysWhatItSoundsLikeAsFarAsItKnows() {
+        assertEquals("MP3 · 320 kbps", Station(codec = "MP3", bitrate = 320).quality)
+        assertEquals("AAC+", Station(codec = "AAC+").quality)
+        assertEquals("128 kbps", Station(codec = "UNKNOWN", bitrate = 128).quality)
+        assertEquals("", Station(codec = "UNKNOWN").quality)
+    }
 }
 
 class CaptionsTest {

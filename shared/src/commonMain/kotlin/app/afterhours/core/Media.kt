@@ -52,7 +52,10 @@ data class Station(
     val stationuuid: String = "", val name: String = "", val url: String = "", val url_resolved: String = "", val homepage: String = "",
     val favicon: String = "", val tags: String = "", val country: String = "", val countrycode: String = "", val state: String = "",
     val language: String = "", val codec: String = "", val bitrate: Int = 0, val hls: Int = 0, val lastcheckok: Int = 1, val clickcount: Int = 0,
-)
+) {
+    /** What it sounds like, such as "MP3 · 128 kbps", as far as the directory knows. */
+    val quality: String get() = listOf(codec.takeUnless { it.equals("unknown", ignoreCase = true) }.orEmpty(), if (bitrate > 0) "$bitrate kbps" else "").filter { it.isNotBlank() }.joinToString(" · ")
+}
 
 object Radio {
     private val servers = listOf("https://de1.api.radio-browser.info", "https://nl1.api.radio-browser.info", "https://at1.api.radio-browser.info", "https://de2.api.radio-browser.info")

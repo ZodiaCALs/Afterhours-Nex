@@ -175,7 +175,7 @@ private fun StationRow(app: AppState, s: Station) {
                 val where = listOf(s.state.ifBlank { s.country }, s.tags.split(',').map { it.trim() }.filter { it.isNotBlank() }.take(2).joinToString(", "))
                     .filter { it.isNotBlank() }.joinToString(" · ")
                 if (where.isNotBlank()) Text(where, style = Type.cardSub, color = look.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(listOf(s.codec, if (s.bitrate > 0) "${s.bitrate} kbps" else "").filter { it.isNotBlank() }.joinToString(" · "), style = Type.meta, color = look.text3)
+                if (s.quality.isNotEmpty()) Text(s.quality, style = Type.meta, color = look.text3)
             }
             Pill(tr(if (on && playingNow) "Playing" else "Listen"), if (on && playingNow) WebIcons.Wave else WebIcons.Play, filled = on && playingNow,
                 onClick = { if (on) app.playback.toggle() else app.playback.play(ep, listOf(ep)) })
