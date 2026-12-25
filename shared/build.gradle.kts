@@ -15,7 +15,7 @@ kotlin {
         compileSdk = 37
         minSdk = 26
         compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
-        androidResources { enable = true }   // the opening animation's font and icon are Compose resources
+        androidResources { enable = true }   // the fonts and the icon are Compose resources
     }
     // The desktop target: the core's tests run here now, and the Windows, macOS and Linux apps come next.
     jvm("desktop") {
@@ -27,7 +27,6 @@ kotlin {
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
             implementation(libs.compose.material3)
-            implementation(libs.compose.icons.extended)
             implementation(libs.compose.ui)
             implementation(libs.compose.resources)
             implementation(libs.ktor.core)
@@ -51,7 +50,7 @@ kotlin {
     }
 }
 
-// The font and icon in composeResources become the Res class used by the opening animation.
+// The fonts and the icon in composeResources become the Res class.
 compose.resources {
     packageOfResClass = "app.afterhours.resources"
     publicResClass = false

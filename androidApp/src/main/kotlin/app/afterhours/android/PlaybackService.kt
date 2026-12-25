@@ -1,41 +1,105 @@
 package app.afterhours.android
 
+import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.view.KeyEvent
+import androidx.annotation.OptIn
+import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.common.util.BitmapLoader
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
+import androidx.media3.session.CacheBitmapLoader
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaButtonReceiver
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import app.afterhours.core.AppInfo
+import app.afterhours.core.Video
+import app.afterhours.core.tr
+import coil3.SingletonImageLoader
+import coil3.request.ErrorResult
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import java.io.IOException
+import java.util.Collections
 
 /** Plays in the background, with lock-screen, notification, headphone and car controls. */
+@OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
 
     override fun onCreate() {
         super.onCreate()
+        val core = afterhours.core                   // there even when Android starts only this, so where the listener is still gets noted
         // Podcast links often redirect through trackers, sometimes from http to https.
         val http = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setUserAgent("AfterhoursNex/${app.afterhours.core.AppInfo.VERSION} (Android podcast player)")
-        val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
+            .setUserAgent("AfterhoursNex/${AppInfo.VERSION} (Android podcast player)")
+        // Embedded pictures aren't needed (they can be megabytes), and files with no index of their own can still be moved about in.
+        val formats = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true).setMp3ExtractorFlags(Mp3Extractor.FLAG_DISABLE_ID3_METADATA)
+        // Several minutes are fetched in one go, and then the Wi-Fi can rest until only one is left; that also carries a listener through
+        // a tunnel. The last moments are kept, so going back 15 seconds is instant.
+        val buffer = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(60_000, 480_000, 1_000, 2_500)
+            .setBackBuffer(45_000, true)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        // Only sound is played, so nothing is ever set up for pictures.
+        val sound = RenderersFactory { handler, _, audio, _, _ -> arrayOf(MediaCodecAudioRenderer(this, MediaCodecSelector.DEFAULT, handler, audio)) }
+        val player = ExoPlayer.Builder(this, sound)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this) { SameFile(http.createDataSource()) }, formats).setLoadErrorHandlingPolicy(Patience))
+            .setLoadControl(buffer)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .setSeekBackIncrementMs(15_000)
             .setSeekForwardIncrementMs(30_000)
             .build()
-        session = MediaSession.Builder(this, player).build()
+        player.setPlaybackSpeed(core.library.settings.value.speed)
+        setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).setChannelName(R.string.playing).build().apply { setSmallIcon(R.drawable.ic_playing) })
+        val open = Intent(this, MainActivity::class.java).setAction(MainActivity.PLAYING).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        session = MediaSession.Builder(this, player)
+            .setCallback(Rules())
+            .setSessionActivity(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .setMediaButtonPreferences(listOf(
+                CommandButton.Builder(CommandButton.ICON_SKIP_BACK_15).setPlayerCommand(Player.COMMAND_SEEK_BACK).setDisplayName(tr("Back 15 seconds")).build(),
+                CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30).setPlayerCommand(Player.COMMAND_SEEK_FORWARD).setDisplayName(tr("Forward 30 seconds")).build(),
+            ))
+            .setBitmapLoader(CacheBitmapLoader(ShelfCovers(this, core.work)))
+            .build()
+        afterhours.platform.player.connect()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
-
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = session?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
-    }
 
     override fun onDestroy() {
         session?.run {
@@ -45,4 +109,99 @@ class PlaybackService : MediaSessionService() {
         session = null
         super.onDestroy()
     }
+
+    private inner class Rules : MediaSession.Callback {
+        /** Any app may press Play, but only this one and Android itself choose what's played. */
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            if (controller.packageName == packageName || controller.isTrusted) return super.onConnect(session, controller)
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                .buildUpon().remove(Player.COMMAND_SET_MEDIA_ITEM).remove(Player.COMMAND_CHANGE_MEDIA_ITEMS).build()).build()
+        }
+
+        /** "Next" and "previous" on headphones and in cars skip a little way, which suits talk better than changing episode. */
+        override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent): Boolean {
+            val key = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) ?: return false
+            val skip = when (key.keyCode) { KeyEvent.KEYCODE_MEDIA_NEXT -> session.player::seekForward; KeyEvent.KEYCODE_MEDIA_PREVIOUS -> session.player::seekBack; else -> return false }
+            if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) skip()
+            return true
+        }
+
+        /** Play was pressed on headphones or in Android's media controls with the app closed: the last episode carries on. */
+        override fun onPlaybackResumption(session: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val core = afterhours.core
+            return core.work.later {
+                core.library.ready.first { it }
+                val ep = core.library.lineup().now?.takeUnless { Video.handles(it.url) } ?: throw UnsupportedOperationException("Nothing to carry on with.")
+                val item = core.playback.itemFor(ep)
+                if (isForPlayback) afterhours.platform.player.adopt(item)
+                MediaSession.MediaItemsWithStartPosition(listOf(item.asMediaItem()), 0, core.playback.placeOf(ep))
+            }
+        }
+    }
+}
+
+/** Starts [PlaybackService] when Play is pressed on headphones or in Android's media controls, if there's an episode to carry on with. */
+@OptIn(UnstableApi::class)
+class PlayButtonReceiver : MediaButtonReceiver() {
+    override fun shouldStartForegroundService(context: Context, intent: Intent): Boolean =
+        context.afterhours.core.library.lineup().now?.let { !Video.handles(it.url) } == true
+}
+
+/**
+ * Asks for the rest of an episode where its link led the first time. Many podcasts have adverts put in as they're sent, so asking the
+ * link itself again, after a skip or a lost connection, could bring a file whose minutes don't line up with the one that was playing.
+ */
+@OptIn(UnstableApi::class)
+private class SameFile(private val web: HttpDataSource) : HttpDataSource by web {
+    override fun open(dataSpec: DataSpec): Long {
+        val link = dataSpec.uri
+        val known = led[link] ?: return web.open(dataSpec).also { web.uri?.let { end -> if (end != link) led[link] = end } }
+        return try {
+            web.open(dataSpec.withUri(known))
+        } catch (e: IOException) {
+            led.remove(link)
+            if (e !is HttpDataSource.InvalidResponseCodeException) throw e           // the connection's at fault: it's tried again in a moment
+            web.close()
+            open(dataSpec)                           // that address has expired: start from the link again
+        }
+    }
+
+    private companion object {
+        /** Where the last few links led. */
+        val led: MutableMap<Uri, Uri> = Collections.synchronizedMap(object : LinkedHashMap<Uri, Uri>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Uri, Uri>?) = size > 12
+        })
+    }
+}
+
+/** Gives up at once on a link that's gone, and is patient with a connection that comes and goes. */
+@OptIn(UnstableApi::class)
+private object Patience : DefaultLoadErrorHandlingPolicy(6) {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        val answer = (loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+        return if (answer != null && answer in 400..499 && answer != 408 && answer != 429) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
+    }
+}
+
+/** Covers for the lock screen and the media controls, from those the app has already downloaded. */
+@OptIn(UnstableApi::class)
+private class ShelfCovers(private val context: Context, private val scope: CoroutineScope) : BitmapLoader {
+    override fun supportsMimeType(mimeType: String): Boolean = Util.isBitmapFactorySupportedMimeType(mimeType)
+
+    override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> =
+        scope.later { BitmapFactory.decodeByteArray(data, 0, data.size) ?: throw IllegalArgumentException("Not a picture.") }
+
+    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> = scope.later {
+        when (val r = SingletonImageLoader.get(context).execute(ImageRequest.Builder(context).data(uri.toString()).size(640).allowHardware(false).build())) {
+            is SuccessResult -> r.image.toBitmap()
+            is ErrorResult -> throw r.throwable
+        }
+    }
+}
+
+/** Runs [block] in this scope, for callers that wait with Guava's futures. */
+private fun <T : Any> CoroutineScope.later(block: suspend () -> T): ListenableFuture<T> {
+    val answer = SettableFuture.create<T>()
+    launch { try { answer.set(block()) } catch (e: Throwable) { answer.setException(e) } }
+    return answer
 }

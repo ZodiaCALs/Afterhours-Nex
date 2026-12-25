@@ -1,7 +1,6 @@
 package app.afterhours.ui
 
 import kotlin.math.abs
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,8 +11,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -203,10 +200,13 @@ fun Scrubber(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, track: 
 fun SpeedButton(app: AppState, speed: Float, color: Color) {
     var open by remember { mutableStateOf(false) }
     val ia = remember { MutableInteractionSource() }
+    val touch = LocalTouch.current
+    val shape = RoundedCornerShape(if (touch) 22.dp else 8.dp)
     Box {
-        Text(speedLabel(speed), style = Type.pill, color = color,
-            modifier = Modifier.pressable(ia, 0.94f).clip(RoundedCornerShape(8.dp)).hoverFill(ia, RoundedCornerShape(8.dp), color.copy(alpha = 0.12f))
-                .clickable(ia, null) { open = true }.semantics { contentDescription = tr("Playback speed") }.padding(horizontal = 10.dp, vertical = 8.dp))
+        Box(Modifier.pressable(ia, 0.94f).then(if (touch) Modifier.sizeIn(minWidth = 52.dp, minHeight = 44.dp) else Modifier).clip(shape).hoverFill(ia, shape, color.copy(alpha = 0.12f))
+            .clickable(ia, null) { open = true }.semantics { contentDescription = tr("Playback speed") }.padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+            Text(speedLabel(speed), style = Type.pill, color = color)
+        }
         GlassMenu(open, { open = false }, width = 200.dp) {
             MenuLabel(tr("Playback speed"))
             SPEED_CHOICES.forEach { s ->
@@ -223,9 +223,11 @@ fun SleepButton(app: AppState, color: Color) {
     var open by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(Clock.now()) }
     LaunchedEffect(sleep) { while (sleep != null) { now = Clock.now(); delay(15_000) } }
+    val touch = LocalTouch.current
     Box {
-        Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = true }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(WebIcons.Moon, contentDescription = tr("Sleep timer"), tint = if (sleep != null) look.accent else color, modifier = Modifier.size(18.dp))
+        Row(Modifier.then(if (touch) Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp) else Modifier).clip(RoundedCornerShape(if (touch) 22.dp else 8.dp)).clickable { open = true }
+            .padding(horizontal = if (touch) 11.dp else 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(WebIcons.Moon, contentDescription = tr("Sleep timer"), tint = if (sleep != null) look.accent else color, modifier = Modifier.size(if (touch) 22.dp else 18.dp))
             val label = when (val s = sleep) {
                 null -> ""
                 is Sleep.EndOfEpisode -> tr(" End of episode")

@@ -23,14 +23,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.FrameWindowScope
 import app.afterhours.core.CaptionEngine
 import app.afterhours.core.Storage
+import app.afterhours.core.WriteBehind
 import app.afterhours.PhoneServer
 import app.afterhours.ui.App
+import app.afterhours.ui.AppCore
 import app.afterhours.ui.PhoneLink
 import app.afterhours.ui.PickedFile
 import app.afterhours.ui.Platform
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Desktop
@@ -43,10 +49,16 @@ import javax.imageio.ImageIO
 /** AfterhoursNex on Windows, macOS and Linux: the shared app in a native window. */
 fun main() = application {
     val platform = remember { DesktopPlatform() }
+    val core = remember {
+        AppCore(platform).also {                     // however the app ends: its window closed, quit from the Dock, or the computer shut down
+            Runtime.getRuntime().addShutdownHook(Thread { it.library.saveProgress(); platform.saveNow() })
+        }
+    }
+    val leave = { platform.close(); exitApplication() }
     val icon = remember { DesktopPlatform::class.java.getResourceAsStream("/icon.png")?.use { BitmapPainter(ImageIO.read(it).toComposeImageBitmap()) } }
     val mac = platform.name == "macOS"
     Window(
-        onCloseRequest = { platform.close(); exitApplication() },
+        onCloseRequest = leave,
         title = AppInfo.NAME,
         icon = icon,
         state = rememberWindowState(width = 1200.dp, height = 820.dp),
@@ -59,8 +71,8 @@ fun main() = application {
         }
         window.minimumSize = java.awt.Dimension(720, 560)
         platform.frame = this
-        platform.onClose = { platform.close(); exitApplication() }
-        App(platform)
+        platform.onClose = leave
+        App(platform, core)
     }
 }
 
@@ -69,7 +81,8 @@ class DesktopPlatform : Platform {
         when { it.startsWith("Mac") -> "macOS"; it.startsWith("Win") -> "Windows"; else -> "Linux" }
     }
     private val dir = dataDir()
-    override val storage: Storage = FileStorage(dir)
+    private val disk = WriteBehind(FileStorage(dir), CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    override val storage: Storage get() = disk
     // The light FFmpeg player when the bundled FFmpeg can open https itself; otherwise JavaFX, loaded only then.
     private val audio: AudioPlayer = if (FfmpegPlayer.usable) FfmpegPlayer() else JavaFxPlayer(File(dir, "converted"))
     override val player = audio
@@ -101,6 +114,8 @@ class DesktopPlatform : Platform {
     override fun utcOffsetMinutes(): Int = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
     override fun decode(bytes: ByteArray, charset: String): String? = try { String(bytes, Charset.forName(charset)) } catch (e: Exception) { null }
     fun close() { phoneServer.close(); when (val a = audio) { is FfmpegPlayer -> a.close(); is JavaFxPlayer -> a.close() } }
+    /** Writes what's still waiting to be saved. */
+    fun saveNow() { runBlocking { withTimeoutOrNull(5_000) { disk.flush() } } }
 
     override fun cacheItems(): List<CacheItem> = listOf(
         folder("converted", "Converted audio", File(dir, "converted"), "Opus, Ogg and FLAC episodes, converted so they can play here.", everyday = true),

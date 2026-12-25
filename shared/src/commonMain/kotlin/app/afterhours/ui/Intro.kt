@@ -25,11 +25,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.afterhours.core.AppInfo
@@ -71,6 +74,8 @@ fun Intro(onDone: () -> Unit) {
         onDone()
     }
     val t = clock.value
+    val density = LocalDensity.current
+    val large = LocalTouch.current && with(density) { minOf(LocalWindowInfo.current.containerSize.width, LocalWindowInfo.current.containerSize.height).toDp() } >= 600.dp
     fun step(from: Float, length: Float) = Smooth.transform(((t - from) / length).coerceIn(0f, 1f))
     val icon = step(0.1f, 1.0f)
     val out = step(3.45f, 0.45f)
@@ -83,6 +88,7 @@ fun Intro(onDone: () -> Unit) {
             drawCircle(Brush.radialGradient(listOf(Coral.copy(alpha = 0.26f), Rose.copy(alpha = 0.08f), Color.Transparent),
                 center = Offset(size.width / 2, size.height * 1.12f), radius = size.width * 0.9f), radius = size.width * 0.9f, center = Offset(size.width / 2, size.height * 1.12f))
         }
+        CompositionLocalProvider(LocalDensity provides if (large) Density(density.density * 1.4f, density.fontScale) else density) {   // everything a size up on a tablet
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 24.dp)) {
             Box(Modifier.size(170.dp), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.fillMaxSize()) {   // halo and one ring of light around the icon
@@ -123,6 +129,7 @@ fun Intro(onDone: () -> Unit) {
             val words = step(2.6f, 0.9f)
             Text(tr(AppInfo.SLOGAN), fontFamily = serif, fontStyle = FontStyle.Italic, fontSize = 18.sp, color = Lilac, textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 14.dp).widthIn(max = 360.dp).graphicsLayer { alpha = words; translationY = (1f - words) * 10.dp.toPx() })
+        }
         }
     }
 }

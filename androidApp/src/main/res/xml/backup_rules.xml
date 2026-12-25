@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What can't be downloaded again: the shelf, where you are in each episode, what's lined up, settings and covers. Episode lists would
+     soon outgrow Android's limit for backups, and come back by themselves. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="afterhours/shows.json" />
+        <include domain="file" path="afterhours/progress.json" />
+        <include domain="file" path="afterhours/settings.json" />
+        <include domain="file" path="afterhours/removed.json" />
+        <include domain="file" path="afterhours/queue.json" />
+        <include domain="file" path="covers/" />
+    </cloud-backup>
+</data-extraction-rules>

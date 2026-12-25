@@ -54,7 +54,7 @@ class RemoteCaptions : CaptionEngine {
     override fun hasModel(name: String) = true
     override suspend fun transcribe(url: String, startMs: Long, durationMs: Long, options: AsrOptions,
                                     status: (String, Float) -> Unit, onCues: (List<Cue>) -> Unit) {
-        if (!url.startsWith("http")) throw FetchException("Your computer can caption episodes from the web, not files on this phone.")
+        if (!url.startsWith("http")) throw FetchException("Your computer can caption episodes from the web, not files on this device.")
         status("Asking your computer to make captions…", -1f)
         Paired.lines(Paired.url("/api/nex/captions", "url" to url, "start" to "$startMs", "duration" to "$durationMs",
             "options" to Json.encodeToString(AsrOptions.serializer(), options))) { o ->

@@ -1,14 +1,79 @@
-# AfterhoursNex 1.2.0
+# AfterhoursNex 1.3.0
 
 *How many times do I have left to see you again in my life?*
 
-AfterhoursNex 1.2.0 is a big release:
-- **Where it runs:** a borderless window, and the same features on every system.
-- **What you can hear:** radio from around the world, single episodes on any topic, YouTube and Bilibili videos as audio, and your own audio files.
-- **Staying current:** it lets you know when there's a new version.
-- **Weight:** it's much lighter on memory.
+AfterhoursNex 1.3.0 is for Android tablets. The app is laid out afresh for them, and moves the way apps do on iPadOS. Phones get the same app, with tabs at the bottom. It opens sooner, scrolls more lightly and asks less of the battery.
 
-## What's new in 1.2.0
+**Updating on Android:** remove the earlier version first, because the two are signed with different keys. That also removes its shelf, so export your shows in **Settings › Library** before you do, and import them afterwards.
+
+## What's new in 1.3.0
+
+### Made for tablets
+
+- **A layout that fits the window.**
+  - **Wide:** a floating glass sidebar with your shows beside the page. Hide it when you want the room.
+  - **Upright, or sharing the screen:** tabs along the top, and the sidebar slides over the page when you ask for it.
+  - **Narrow:** tabs at the bottom, as on a phone.
+- **Pages slide over each other.** Swipe from the left edge, or use Android's back gesture, and the page follows your finger. Big titles tuck into the bar as you scroll, and lists stretch at their ends.
+- **Menus lift what you hold.** Hold a show or an episode, and it lifts off the page with its menu beside it. In the sidebar, keep hold and drag to put your shows in order.
+- **Swipe an episode** right to line it up, or left to mark it as played.
+- **Now Playing, side by side.** The cover and controls sit next to the captions, the notes or what's up next. Swipe down to put it away.
+- **An Up Next of your own.** Line up episodes from any show, drag them into order, or swipe them away. The list is still there the next time you open the app, and so is the episode you were in.
+- **Settings in two panes:** the list, with the chosen part beside it.
+- **Several windows.** Hold a show and choose **Open in a new window**, or keep AfterhoursNex beside another app.
+- **Drag and drop.** Drop audio files, OPML files or links from another app onto the window.
+- **Keyboards and trackpads.** Hold Ctrl (or ⌘) to see the shortcuts. Buttons and rows light up under the pointer, and a right-click opens the menus.
+- **An episode has a page of its own,** with its notes. Tap a time in them to play from there.
+
+### At home on Android
+
+- **The media controls carry on after a restart,** with buttons for back 15 and forward 30 seconds, and the covers you chose.
+- **Choose where it plays** from Now Playing: this device, headphones or a speaker (Android 11 or later).
+- **Open links and files with AfterhoursNex.** Podcast links and feeds open as a preview, OPML files are imported, and audio files go on the shelf. Sharing from another app works too.
+- **Hold the app's icon** for Search, Library, or to carry on listening. The icon can also take your wallpaper's colours.
+- **A language of its own,** in Android's settings as well as in the app (Android 13 or later).
+- **More radio stations,** now that those sent as HLS play too.
+
+### Lighter and quicker
+
+- **Opening:** your shelf is read in the background, so a big one no longer holds the app up.
+- **Listening:** your place is kept in memory and written down twice a minute, instead of every five seconds. On Android, several minutes of an episode are fetched at a time, so the radio can rest in between.
+- **New episodes:** feeds are read about three times as fast, and ones that haven't changed aren't downloaded again.
+- **The Android app is smaller:** what isn't used is left out of it.
+
+These help on Windows, macOS and Linux as well.
+
+## Downloads
+
+| System | File |
+| --- | --- |
+| Windows 10 or 11 | `AfterhoursNex-1.3.0.exe` (installer) or `AfterhoursNex-1.3.0.msi` |
+| macOS 13 or later, Apple silicon | `AfterhoursNex-1.3.0.dmg` |
+| Ubuntu, Debian and similar | `afterhoursnex_1.3.0-1_amd64.deb` |
+| Fedora, openSUSE and similar | `afterhoursnex-1.3.0-1.x86_64.rpm` |
+| Windows or Linux, no installer | `AfterhoursNex-1.3.0-Windows-portable.zip`, `AfterhoursNex-1.3.0-Linux-portable.tar.gz` |
+| Any computer with Python 3.9 or later, in a browser | `AfterhoursNex-1.3.0-Web.zip` (AfterhoursNex Web) |
+| Android tablets and phones, Android 8 or later | `AfterhoursNex-1.3.0-Android.apk`, or the `.aab` for Google Play |
+
+`SHA256SUMS.txt` lists a checksum for every file.
+
+## Before you open it
+
+- **macOS:** if the build isn't signed, macOS says it can't check the app. Control-click AfterhoursNex in Applications and choose **Open**, or allow it in **System Settings › Privacy & Security**.
+- **Windows:** if SmartScreen stops the installer, choose **More info › Run anyway**.
+- **Linux:** install with `sudo apt install ./afterhoursnex_1.3.0-1_amd64.deb`. Audio needs the FFmpeg libraries (`sudo apt install ffmpeg`).
+- **Android:** open the APK on your tablet or phone and allow installing apps from that source.
+
+## Known limitations
+
+- On phone access in a browser, each phone keeps its own shelf and progress, separate from the computer's.
+- On Android, auto captions need a connected computer, and work for episodes from the web, not for files imported on the tablet or phone.
+- On tablets and phones the opening animation plays the first time only. Settings › Appearance can bring it back.
+- AfterhoursNex starts with a fresh shelf; it doesn't read an Afterhours library.
+- Video podcasts need yt-dlp on your computer (`brew install yt-dlp`, `winget install yt-dlp` or `pip install yt-dlp`). On a phone, they and auto captions come from your computer once you've connected it in Settings › Your computer.
+- On desktop, media keys and the system's Now Playing controls aren't connected yet. Episodes in Opus, Ogg or FLAC take a moment to convert before they start.
+
+## What was new in 1.2.0
 
 ### Light, and in your browser too
 
@@ -126,32 +191,3 @@ AfterhoursNex 1.2.0 is a big release:
 - **Pro mode** for auto captions, with the model, spoken language, translation into English, threads, beam size, temperature, silence threshold, line length and a vocabulary hint.
 - **More formats.** The desktop app plays Opus, Ogg, FLAC, WebM, WMA and more by converting them with its built-in FFmpeg. Android plays them directly.
 - **OPML import and export.**
-
-## Downloads
-
-| System | File |
-| --- | --- |
-| Windows 10 or 11 | `AfterhoursNex-1.2.0.exe` (installer) or `AfterhoursNex-1.2.0.msi` |
-| macOS 13 or later, Apple silicon | `AfterhoursNex-1.2.0.dmg` |
-| Ubuntu, Debian and similar | `afterhoursnex_1.2.0-1_amd64.deb` |
-| Fedora, openSUSE and similar | `afterhoursnex-1.2.0-1.x86_64.rpm` |
-| Windows or Linux, no installer | `AfterhoursNex-1.2.0-Windows-portable.zip`, `AfterhoursNex-1.2.0-Linux-portable.tar.gz` |
-| Any computer with Python 3.9 or later, in a browser | `AfterhoursNex-1.2.0-Web.zip` (AfterhoursNex Web) |
-| Android 8 or later | `AfterhoursNex-1.2.0-Android.apk`, or the `.aab` for Google Play |
-
-`SHA256SUMS.txt` lists a checksum for every file.
-
-## Before you open it
-
-- **macOS:** if the build isn't signed, macOS says it can't check the app. Control-click AfterhoursNex in Applications and choose **Open**, or allow it in **System Settings › Privacy & Security**.
-- **Windows:** if SmartScreen stops the installer, choose **More info › Run anyway**.
-- **Linux:** install with `sudo apt install ./afterhoursnex_1.2.0-1_amd64.deb`. Audio needs the FFmpeg libraries (`sudo apt install ffmpeg`).
-- **Android:** open the APK on your phone and allow installing apps from that source.
-
-## Known limitations
-
-- On phone access in a browser, each phone keeps its own shelf and progress, separate from the computer's.
-- On Android, auto captions need a connected computer, and work for episodes from the web, not for files imported on the phone.
-- AfterhoursNex starts with a fresh shelf; it doesn't read an Afterhours library.
-- Video podcasts need yt-dlp on your computer (`brew install yt-dlp`, `winget install yt-dlp` or `pip install yt-dlp`). On a phone, they and auto captions come from your computer once you've connected it in Settings › Your computer.
-- On desktop, media keys and the system's Now Playing controls aren't connected yet. Episodes in Opus, Ogg or FLAC take a moment to convert before they start.

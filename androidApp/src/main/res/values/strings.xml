@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only what Android shows by itself; the app's own text is in the shared module (Strings.kt) -->
+    <string name="app_name" translatable="false">AfterhoursNex</string>
+    <string name="playing">Now playing</string>
+    <string name="search">Search</string>
+    <string name="library">Library</string>
+    <string name="resume">Continue listening</string>
+</resources>

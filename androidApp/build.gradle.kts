@@ -13,8 +13,8 @@ android {
         applicationId = "app.afterhoursnex"
         minSdk = 26
         targetSdk = 36   // the level Google Play requires; Android 17 (API 37) behaviour hasn't been tested yet
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
     }
 
     // A release key from the environment (see the README). Without one, release builds use the debug key,
@@ -33,7 +33,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true                   // leaves out what isn't used, and makes the rest smaller and quicker (see proguard-rules.pro)
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName(if (keystore != null) "release" else "debug")
         }
     }
@@ -44,6 +46,10 @@ android {
     }
 
     buildFeatures { compose = true }
+
+    androidResources { localeFilters += listOf("en", "zh", "zh-rCN", "ja") }     // the libraries' texts in the app's own languages only
+
+    packaging { resources.excludes += listOf("META-INF/*.version", "DebugProbesKt.bin") }
 }
 
 kotlin {
@@ -53,7 +59,9 @@ kotlin {
 dependencies {
     implementation(project(":shared"))
     implementation(libs.activity.compose)
+    implementation(libs.coil.compose)              // the shelf's covers, for the media controls
     implementation(libs.media3.exoplayer)
+    implementation(libs.media3.hls)                // some radio stations
     implementation(libs.media3.session)
     implementation(libs.coroutines.android)
 }

@@ -66,14 +66,20 @@ data class Settings(
     val translator: String = "mymemory", // or "libre" (your own LibreTranslate server)
     val libreUrl: String = "",
     val libreKey: String = "",
-    val glass: Float = 0.2f,
-    val lessEffects: Boolean = false,  // no blurred cover behind Now Playing and no glow: less graphics memory           // transparency of the sidebar, player and tab bar: 0 solid, 1 most see-through
+    val glass: Float = 0.2f,            // transparency of the sidebar, player and tab bar: 0 solid, 1 most see-through
+    val lessEffects: Boolean = false,   // no blurred cover behind Now Playing and no glow: less graphics memory
     val companion: String = "",         // on a phone: the computer's phone link, for its auto captions and video podcasts
     val checkUpdates: Boolean = true,
     val updateRepo: String = "",        // "owner/name" on GitHub; blank uses the repository the app was built from
     val lastUpdateCheck: Long = 0,
     val skippedVersion: String = "",
+    val introSeen: Boolean = false,     // on touch screens the opening animation plays once, then switches itself off
+    val sidebar: Boolean = true,        // on a tablet: the sidebar is open rather than tucked away
 )
+
+/** What was playing and what was lined up after it, for the next time the app opens. */
+@Serializable
+data class Lineup(val now: Episode? = null, val queue: List<Episode> = emptyList())
 
 @Serializable
 data class FeedInfo(
@@ -89,7 +95,7 @@ class FetchException(message: String) : Exception(message)
 
 object AppInfo {
     const val NAME = "AfterhoursNex"
-    const val VERSION = "1.2.0"
+    const val VERSION = "1.3.0"
     /** The GitHub repository releases come from ("owner/name"), for the update checker. The release workflow fills it in. */
     const val REPO = ""
     const val SLOGAN = "How many times do I have left to see you again in my life?"

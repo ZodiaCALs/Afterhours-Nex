@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -22,11 +23,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.ceil
 
 /**
  * Real Gaussian blur behind floating surfaces, as Apple's vibrancy, Microsoft's Acrylic and Google's blurred surfaces do:
  * the page draws itself into a layer once per frame, and each surface over it draws that layer, blurred, behind itself.
  * No library needed. Where blur isn't available (Android before 12), the surfaces are simply translucent.
+ *
+ * The blurred copy is a quarter of the width and height, stretched back when it's drawn: once blurred it looks the same, and
+ * there's far less of it to work out in every frame of a scroll.
  */
 class Backdrop {
     internal var layer: GraphicsLayer? = null
@@ -35,6 +40,7 @@ class Backdrop {
 }
 
 val LocalBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+private const val SMALLER = 4f
 
 /** The page behind the floating surfaces. */
 @Composable
@@ -54,7 +60,8 @@ fun Modifier.backdropSource(backdrop: Backdrop): Modifier {
 fun Modifier.frosted(shape: Shape, tint: Color, radius: Dp = 30.dp): Modifier {
     val backdrop = LocalBackdrop.current ?: return this.clip(shape).background(tint.copy(alpha = maxOf(tint.alpha, 0.94f)), shape)
     val blurred = rememberGraphicsLayer()
-    val px = with(LocalDensity.current) { radius.toPx() }
+    val px = with(LocalDensity.current) { radius.toPx() } / SMALLER
+    val blur = remember(px) { BlurEffect(px, px, TileMode.Clamp) }
     var here by remember { mutableStateOf(Offset.Zero) }
     return this.onGloballyPositioned { here = it.positionInRoot() }
         .clip(shape)
@@ -62,11 +69,11 @@ fun Modifier.frosted(shape: Shape, tint: Color, radius: Dp = 30.dp): Modifier {
             backdrop.frame                              // redraw whenever the page does
             val source = backdrop.layer
             if (source != null && size.width >= 1f && size.height >= 1f) {
-                blurred.renderEffect = BlurEffect(px, px, TileMode.Clamp)
-                blurred.record(size = IntSize(size.width.toInt(), size.height.toInt())) {
-                    translate(backdrop.origin.x - here.x, backdrop.origin.y - here.y) { drawLayer(source) }
+                blurred.renderEffect = blur
+                blurred.record(size = IntSize(ceil(size.width / SMALLER).toInt(), ceil(size.height / SMALLER).toInt())) {
+                    scale(1f / SMALLER, 1f / SMALLER, Offset.Zero) { translate(backdrop.origin.x - here.x, backdrop.origin.y - here.y) { drawLayer(source) } }
                 }
-                drawLayer(blurred)
+                scale(SMALLER, SMALLER, Offset.Zero) { drawLayer(blurred) }
             }
             drawRect(tint)
         }

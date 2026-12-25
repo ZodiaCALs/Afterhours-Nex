@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="resume" android:icon="@mipmap/shortcut_resume" android:shortcutShortLabel="@string/resume">
+        <intent android:action="app.afterhoursnex.RESUME" android:targetPackage="app.afterhoursnex" android:targetClass="app.afterhours.android.OpenActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="search" android:icon="@mipmap/shortcut_search" android:shortcutShortLabel="@string/search">
+        <intent android:action="app.afterhoursnex.SEARCH" android:targetPackage="app.afterhoursnex" android:targetClass="app.afterhours.android.OpenActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="library" android:icon="@mipmap/shortcut_library" android:shortcutShortLabel="@string/library">
+        <intent android:action="app.afterhoursnex.LIBRARY" android:targetPackage="app.afterhoursnex" android:targetClass="app.afterhours.android.OpenActivity" />
+    </shortcut>
+</shortcuts>

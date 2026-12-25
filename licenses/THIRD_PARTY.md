@@ -14,6 +14,7 @@
 | OpenAI Whisper models (ggml format, downloaded on first use) | Speech recognition | MIT |
 | FFmpeg (from JAVE2's platform packages, github.com/a-schild/jave2) | Converting audio formats and reading audio for recognition | LGPL 2.1 or later; builds with GPL parts are GPL 2 or later |
 | Liberation Serif 2.1.5 | The lettering and the opening animation | SIL Open Font License 1.1 (see `LiberationSerif-OFL.txt`) |
+| Inter 4.001 (Latin, Greek and Cyrillic only) | The interface's text on tablets and phones | SIL Open Font License 1.1 (see `Inter-OFL.txt`) |
 
 ## FFmpeg
 

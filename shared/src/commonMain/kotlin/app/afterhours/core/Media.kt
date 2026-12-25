@@ -1,6 +1,8 @@
 package app.afterhours.core
 
 import io.ktor.http.encodeURLParameter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.*
@@ -62,9 +64,11 @@ object Radio {
         for (s in servers) {
             try {
                 val f = Net.fetch(s + q, 4 shl 20)
-                val list = json.decodeFromString<List<Station>>(Net.decode(f.bytes, f.type))
-                    .filter { it.lastcheckok == 1 && (it.url_resolved.ifBlank { it.url }).startsWith("http") }
-                    .distinctBy { it.name.trim().lowercase() }
+                val list = withContext(Dispatchers.Default) {
+                    json.decodeFromString<List<Station>>(Net.decode(f.bytes, f.type))
+                        .filter { it.lastcheckok == 1 && (it.url_resolved.ifBlank { it.url }).startsWith("http") }
+                        .distinctBy { it.name.trim().lowercase() }.distinctBy { it.stationuuid }
+                }
                 cache[key] = list
                 return list
             } catch (e: Exception) { last = e }
@@ -83,14 +87,14 @@ data class EpisodeHit(val title: String, val show: String, val url: String, val 
 
 object Topics {
     /** Episodes about a topic from Apple's podcast directory, best matches first. */
-    suspend fun episodes(query: String, country: String = "us", limit: Int = 40): List<EpisodeHit> {
+    suspend fun episodes(query: String, country: String = "us", limit: Int = 40): List<EpisodeHit> = withContext(Dispatchers.Default) {
         val f = Net.fetch("https://itunes.apple.com/search?media=podcast&entity=podcastEpisode&limit=$limit&country=$country&term=${query.encodeURLParameter()}", 4 shl 20)
-        val results = Json.parseToJsonElement(Net.decode(f.bytes, f.type)).jsonObject["results"]?.jsonArray ?: return emptyList()
-        return results.mapNotNull { r ->
+        val results = Json.parseToJsonElement(Net.decode(f.bytes, f.type)).jsonObject["results"]?.jsonArray ?: return@withContext emptyList()
+        results.mapNotNull { r ->
             val o = r.jsonObject
             fun s(k: String) = o[k]?.jsonPrimitive?.contentOrNull.orEmpty()
             val url = s("episodeUrl").ifBlank { return@mapNotNull null }
-            val title = s("trackName"); val show = s("collectionName"); val desc = stripHtml(s("description")).take(600)
+            val title = s("trackName"); val show = s("collectionName"); val desc = stripHtml(s("description"), 600)
             EpisodeHit(title, show, url, s("artworkUrl600").ifBlank { s("artworkUrl160") }, parseDate(s("releaseDate")),
                 (o["trackTimeMillis"]?.jsonPrimitive?.longOrNull ?: 0L) / 1000, desc, s("feedUrl"),
                 o["collectionId"]?.jsonPrimitive?.longOrNull ?: 0L, score(query, "$title $title $show $desc"))
@@ -109,22 +113,33 @@ object Topics {
 
     private fun terms(s: String): List<String> {
         val lower = s.lowercase()
-        val words = Regex("[\\p{L}\\p{N}]+").findAll(lower).map { it.value }.toMutableList()
+        val words = WORDS.findAll(lower).map { it.value }.toMutableList()
         val cjk = lower.filter { it in '\u3040'..'\u30ff' || it in '\u4e00'..'\u9fff' }
         for (i in 0 until cjk.length - 1) words.add(cjk.substring(i, i + 2))
         return words.filter { it.length > 1 && it !in STOP }
     }
+    private val WORDS = Regex("[\\p{L}\\p{N}]+")
     private val STOP = setOf("the", "a", "an", "of", "and", "or", "in", "on", "to", "for", "with", "about", "review", "reviews", "podcast", "episode")
 }
 
 // ---- preview: a show's feed, without adding it ----
 
 object Peek {
-    suspend fun feed(url: String): FeedInfo {
+    suspend fun feed(url: String): FeedInfo = withContext(Dispatchers.Default) {
         val sid = stableId("p-", url)
-        if (Video.handles(url)) return Video.bridge!!.feed(url, sid)
-        val f = Net.fetch(url)
-        val info = Feeds.parse(f.text, sid, f.finalUrl)
-        return info.copy(episodes = info.episodes.map { it.copy(image = it.image.ifBlank { info.image }) })
+        if (Video.handles(url)) return@withContext Video.bridge!!.feed(url, sid)
+        val address = Links.appleId(url)?.let { id -> (Apple.lookup(id) ?: throw FetchException("Apple doesn’t list a public feed for that show.")).feedUrl } ?: url
+        val f = Net.fetch(address)
+        val info = if (Feeds.looksLikeFeed(f.text)) Feeds.parse(f.text, sid, f.finalUrl) else website(address, sid)
+        if (info.episodes.isEmpty()) throw FetchException("This feed has no playable episodes.")
+        info.copy(episodes = info.episodes.distinctBy { it.id }.map { it.copy(image = it.image.ifBlank { info.image }) })
+    }
+
+    /** What a show's website offers: the feed it links to, or the episodes on its pages. */
+    private suspend fun website(url: String, sid: String): FeedInfo {
+        val c = Crawler.crawl(url, "", sid)
+        if (c.source != "rss") return FeedInfo(c.title.ifBlank { hostOf(c.pageUrl) }, "", c.image, c.description, c.pageUrl, c.episodes)
+        val f = Net.fetch(c.feedUrl)
+        return Feeds.parse(f.text, sid, f.finalUrl)
     }
 }

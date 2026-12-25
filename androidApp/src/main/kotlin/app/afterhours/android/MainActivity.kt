@@ -1,151 +1,155 @@
 package app.afterhours.android
 
-import app.afterhours.core.CaptionEngine
-import app.afterhours.core.Video
-import app.afterhours.core.Paired
-import app.afterhours.core.RemoteVideo
-import app.afterhours.core.RemoteCaptions
-import app.afterhours.core.LocalAudio
-import android.Manifest
-import android.content.Context
+import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.provider.OpenableColumns
+import android.os.SystemClock
+import android.view.DragEvent
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.KeyboardShortcutInfo
+import android.view.Menu
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import app.afterhours.core.AudioPlayer
-import app.afterhours.core.Storage
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import app.afterhours.core.Links
+import app.afterhours.core.tr
 import app.afterhours.ui.App
-import app.afterhours.ui.PickedFile
-import app.afterhours.ui.Platform
+import app.afterhours.ui.AppState
+import app.afterhours.ui.SHORTCUTS
+import app.afterhours.ui.Screen
+import app.afterhours.ui.press
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.nio.charset.Charset
-import java.util.TimeZone
 
-/** AfterhoursNex on Android: the shared app, with Media3 playing the audio. */
+/** A window of AfterhoursNex. A tablet can have several, side by side, each with its own pages over the one shelf and player. */
 class MainActivity : ComponentActivity() {
-    private val opener = registerForActivityResult(ActivityResultContracts.OpenDocument()) { AndroidPlatform.get(this).opened(it) }
-    private val saver = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { AndroidPlatform.get(this).saved(it) }
-    private val audioPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { AndroidPlatform.get(this).pickedAudio(it) }
+    private val platform get() = afterhours.platform
+    private var app: AppState? = null                            // this window's pages…
+    private val pages = CompletableDeferred<AppState>()          // …for what has to wait until they're there
+    private val extra get() = intent?.action == WINDOW           // opened next to the first
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)   // so the playback controls can show
-        }
-        val platform = AndroidPlatform.get(applicationContext)
-        platform.launchOpen = { types -> opener.launch(types) }
-        platform.launchSave = { name -> saver.launch(name) }
-        platform.launchAudio = { audioPicker.launch(arrayOf("audio/*")) }
-        setContent {
-            App(platform) { enabled, onBack -> BackHandler(enabled = enabled, onBack = onBack) }
-        }
-    }
-}
-
-class AndroidPlatform private constructor(private val context: Context) : Platform {
-    override val name = "Android"
-    override fun locale(): String = java.util.Locale.getDefault().toLanguageTag()
-    override val storage: Storage = FileStorage(File(context.filesDir, "afterhours"))
-    override val player: AudioPlayer = AndroidPlayer(context)
-
-    override fun openUrl(url: String) {
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (e: Exception) {
-            // no browser to open it with
-        }
+        platform.window = this
+        setContent { App(platform, afterhours.core, onReady = { app = it; pages.complete(it) }) }
+        waitForShelf()
+        if (savedInstanceState == null) take(intent)
+        window.decorView.setOnDragListener { _, e -> dragged(e) }
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { val app = pages.await(); for (show in afterhours.arrivals) show(app) } }
     }
 
-    override fun now(): Long = System.currentTimeMillis()
-    override fun utcOffsetMinutes(): Int = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
-    override fun decode(bytes: ByteArray, charset: String): String? = try { String(bytes, Charset.forName(charset)) } catch (e: Exception) { null }
-
-    // The system's file pickers, started by the activity
-    var launchOpen: ((Array<String>) -> Unit)? = null
-    var launchSave: ((String) -> Unit)? = null
-    private var openRequest: CompletableDeferred<Uri?>? = null
-    private var saveRequest: CompletableDeferred<Uri?>? = null
-    fun opened(uri: Uri?) { openRequest?.complete(uri); openRequest = null }
-    fun saved(uri: Uri?) { saveRequest?.complete(uri); saveRequest = null }
-
-    override suspend fun openFile(extensions: List<String>): PickedFile? {
-        val launch = launchOpen ?: return null
-        val request = CompletableDeferred<Uri?>()
-        withContext(Dispatchers.Main) { openRequest = request; launch(arrayOf("*/*")) }
-        val uri = request.await() ?: return null
-        return withContext(Dispatchers.IO) {
-            val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                ?: uri.lastPathSegment ?: "file"
-            context.contentResolver.openInputStream(uri)?.use { PickedFile(name, it.readBytes()) }
-        }
-    }
-
-    // Audio files from this phone: kept readable after a restart, so they play again later
-    var launchAudio: (() -> Unit)? = null
-    private var audioRequest: CompletableDeferred<List<Uri>>? = null
-    fun pickedAudio(uris: List<Uri>) { audioRequest?.complete(uris); audioRequest = null }
-
-    override suspend fun saveImage(name: String, bytes: ByteArray): String? = withContext(Dispatchers.IO) {
-        runCatching { val f = java.io.File(java.io.File(context.filesDir, "covers").apply { mkdirs() }, name); f.writeBytes(bytes); Uri.fromFile(f).toString() }.getOrNull()
-    }
-
-    override suspend fun openAudio(): List<LocalAudio> {
-        val launch = launchAudio ?: return emptyList()
-        val request = CompletableDeferred<List<Uri>>()
-        withContext(Dispatchers.Main) { audioRequest = request; launch() }
-        val uris = request.await()
-        return withContext(Dispatchers.IO) {
-            uris.map { uri ->
-                runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                val info = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) (c.getString(0) ?: "Audio") to c.getLong(1) else null
-                }
-                LocalAudio(uri.toString(), info?.first ?: uri.lastPathSegment ?: "Audio", info?.second ?: 0L)
+    /** Keeps Android's opening screen up for the moment it takes to read the shelf, so that it's never seen empty. */
+    private fun waitForShelf() {
+        val view = window.decorView
+        val since = SystemClock.uptimeMillis()
+        view.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!afterhours.core.library.ready.value && SystemClock.uptimeMillis() - since < 1_000) return false
+                view.viewTreeObserver.removeOnPreDrawListener(this)
+                return true
             }
+        })
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); if (!extra) setIntent(intent); take(intent) }
+
+    /** Shows what this window was opened for. */
+    private fun take(i: Intent) {
+        when (i.action) {
+            WINDOW -> i.getStringExtra(SHOW)?.takeIf { it.isNotEmpty() }?.let { sid -> later { it.show(Screen.ShowPage(sid)) } }
+            PLAYING -> later { if (it.playback.current.value != null) it.nowPlaying = true }
         }
     }
 
-    // Auto captions and video podcasts, made on the computer this phone is paired with (Settings › Your computer)
-    private val remoteCaptions = RemoteCaptions()
-    override val captions: CaptionEngine? get() = if (Paired.ready) remoteCaptions else null
-    init { Video.bridge = RemoteVideo() }
+    private fun later(act: (AppState) -> Unit) { lifecycleScope.launch { act(pages.await()) } }
 
-    override suspend fun saveFile(name: String, bytes: ByteArray): Boolean {
-        val launch = launchSave ?: return false
-        val request = CompletableDeferred<Uri?>()
-        withContext(Dispatchers.Main) { saveRequest = request; launch(name) }
-        val uri = request.await() ?: return false
-        return withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)?.use { it.write(bytes); true } ?: false }
+    override fun onStart() { super.onStart(); afterhours.windowShown(); if (app != null) afterhours.core.wake() }
+    override fun onStop() { afterhours.windowHidden(); super.onStop() }
+    override fun onDestroy() { if (platform.window === this) platform.window = null; super.onDestroy() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) platform.window = this else letGo() }
+
+    /** An extra window that's closed is gone for good, rather than left among the recent apps. */
+    override fun finish() = if (extra) finishAndRemoveTask() else super.finish()
+
+    // ---- the keyboard: whatever is on screen has the keys first, and then the shortcuts ----
+    private val showShortcuts = Runnable { app?.shortcuts = true }
+    private fun letGo() { window.decorView.removeCallbacks(showShortcuts); app?.shortcuts = false }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        when {                                       // Ctrl or ⌘ on its own, held for a moment, brings up the list of shortcuts, as on iPadOS
+            event.keyCode !in MODIFIERS -> window.decorView.removeCallbacks(showShortcuts)
+            event.action == KeyEvent.ACTION_UP -> letGo()
+            event.repeatCount == 0 -> window.decorView.postDelayed(showShortcuts, 700)
+        }
+        if (super.dispatchKeyEvent(event)) return true
+        val app = this.app ?: return false
+        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return false
+        if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && app.canGoBack) return app.back()
+        return !event.isAltPressed && app.press(Key(event.keyCode), event.isCtrlPressed || event.isMetaPressed, event.isShiftPressed)
     }
+
+    /** The same shortcuts, for the system's own list of them (⌘ or Search, and /). */
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        SHORTCUTS.forEach { (title, list) ->
+            data += KeyboardShortcutGroup(tr(title), list.map { s ->
+                KeyboardShortcutInfo(tr(s.label), s.key.nativeKeyCode, (if (s.ctrl) KeyEvent.META_CTRL_ON else 0) or (if (s.shift) KeyEvent.META_SHIFT_ON else 0))
+            })
+        }
+    }
+
+    // ---- dragged in from another window: links, words, audio files and lists of shows ----
+    private fun dragged(e: DragEvent): Boolean = when (e.action) {
+        DragEvent.ACTION_DRAG_STARTED -> e.clipDescription.let { it != null && e.localState == null && (it.hasMimeType("text/*") || it.hasMimeType("audio/*") || it.hasMimeType("application/*")) }
+        DragEvent.ACTION_DROP -> {
+            val items = (0 until e.clipData.itemCount).map { e.clipData.getItemAt(it) }
+            val files = items.mapNotNull { i -> i.uri?.takeIf { it.scheme == "content" } }
+            if (files.isEmpty()) items.firstNotNullOfOrNull { i -> Links.read((i.uri ?: i.text ?: i.htmlText ?: "").toString()) }?.let { sent -> later { it.receive(sent) } }
+            else {
+                val leave = requestDragAndDropPermissions(e)
+                lifecycleScope.launch { try { afterhours.takeFiles(files) } finally { leave?.release() } }
+            }
+            true
+        }
+        else -> true
+    }
+
+    // ---- the system's pickers ----
+    private var answer: CompletableDeferred<List<Uri>>? = null
+    private fun answered(uris: List<Uri>) { answer?.complete(uris); answer = null }
+    private val opener = registerForActivityResult(ActivityResultContracts.OpenDocument()) { answered(listOfNotNull(it)) }
+    private val saver = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { answered(listOfNotNull(it)) }
+    private val audio = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { answered(it) }
+
+    private suspend fun ask(open: () -> Unit): List<Uri> = withContext(Dispatchers.Main) {
+        answered(emptyList())
+        val mine = CompletableDeferred<List<Uri>>().also { answer = it }
+        try { open() } catch (e: ActivityNotFoundException) { answered(emptyList()) }
+        mine.await()
+    }
+
+    suspend fun chooseFile(type: String): Uri? = ask { opener.launch(arrayOf(type)) }.firstOrNull()
+    suspend fun choosePlace(name: String): Uri? = ask { saver.launch(name) }.firstOrNull()
+    suspend fun chooseAudio(): List<Uri> = ask { audio.launch(arrayOf("audio/*", "application/ogg")) }
 
     companion object {
-        @Volatile private var instance: AndroidPlatform? = null
-        fun get(context: Context): AndroidPlatform = instance ?: synchronized(this) { instance ?: AndroidPlatform(context.applicationContext).also { instance = it } }
+        /** Opens another window, at the show in [SHOW] if there is one. */
+        const val WINDOW = "app.afterhoursnex.WINDOW"
+        const val SHOW = "show"
+        /** Opens Now Playing: what tapping the media controls does. */
+        const val PLAYING = "app.afterhoursnex.PLAYING"
+        private val MODIFIERS = setOf(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT, KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT)
     }
-}
-
-/** Library files in the app's private storage, written safely (to a temporary file first). */
-class FileStorage(private val dir: File) : Storage {
-    init { dir.mkdirs() }
-    private fun file(name: String) = File(dir, name.replace(Regex("[^A-Za-z0-9._-]"), "_"))
-    override fun read(name: String): String? = file(name).takeIf { it.exists() }?.readText()
-    override fun write(name: String, text: String) {
-        val target = file(name)
-        val tmp = File(dir, target.name + ".tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(target)) { target.delete(); tmp.renameTo(target) }
-    }
-    override fun delete(name: String) { file(name).delete() }
-    override fun list(prefix: String): List<String> = dir.listFiles()?.map { it.name }?.filter { it.startsWith(prefix) && !it.endsWith(".tmp") } ?: emptyList()
 }

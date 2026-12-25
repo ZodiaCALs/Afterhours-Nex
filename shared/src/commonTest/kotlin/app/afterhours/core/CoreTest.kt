@@ -52,6 +52,25 @@ class CoreTest {
         assertEquals(epochMs(2024, 2, 29, 23, 0, 0), info.episodes[1].date)
     }
 
+    @Test fun readsALongFeedAsItGoes() {
+        val items = (1..3000).joinToString("") { "<item><title>Episode $it</title><guid>g$it</guid><description><![CDATA[${"<p>Some notes.</p>".repeat(600)}]]></description><enclosure url=\"/$it.mp3\" type=\"audio/mpeg\"/></item>" }
+        val info = Feeds.parse("<rss><channel><title>Long</title>$items", "s", "https://x.example/feed")        // cut short, as big feeds sometimes arrive
+        assertEquals(3000, info.episodes.size)
+        assertEquals("Episode 3000", info.episodes.last().title)
+        assertTrue(info.episodes.all { it.desc.startsWith("Some notes.\nSome notes.") && it.desc.length <= 4000 }, "only the start of the notes is kept")
+    }
+
+    @Test fun notesAsPlainText() {
+        assertEquals("One\nTwo & three\n\nFour", stripHtml("<div>One<br/>Two &amp; <b>three</b></p></div>\n\n\n Four"))
+        assertEquals("Q & A <3 you", stripHtml("Q & A <3 you<p>"), "a stray & or < is only text")
+        assertEquals("Hello. In this episode: 00:45 One", blurb("Hello.\n\nIn this episode:\n00:45 One"))
+        assertEquals("Q& a", stripHtml("Q&<ul>&nbsp;<li>a"))
+        assertEquals("before after", stripHtml("before <script>if (a<b) document.write('<p>x</p>')</script><!-- a > b -->after"))
+        assertEquals("Hi 😀", stripHtml("Hi 😀😀", limit = 5), "never half an emoji")
+        assertEquals("", stripHtml("<p> </p>\n"))
+        assertTrue(stripHtml("<script>".repeat(20_000) + "< ".repeat(50_000) + "<!--").length < 100_001, "broken markup doesn’t take for ever")
+    }
+
     @Test fun readsAnAtomFeed() {
         val atom = """<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom show</title>
             <entry><id>urn:1</id><title>One</title><published>2023-01-02T03:04:05Z</published>

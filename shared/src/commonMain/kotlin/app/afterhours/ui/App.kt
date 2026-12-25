@@ -3,21 +3,11 @@ package app.afterhours.ui
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import coil3.compose.setSingletonImageLoaderFactory
-import coil3.memory.MemoryCache
-import coil3.ImageLoader
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
-import coil3.SingletonImageLoader
-import coil3.PlatformContext
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,25 +27,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.filled.ClosedCaption
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.OpenInFull
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -74,17 +54,22 @@ import androidx.compose.ui.unit.sp
 import app.afterhours.core.*
 import app.afterhours.resources.Res
 import app.afterhours.resources.afterhours_icon
-import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
+import app.afterhours.resources.inter_bold
+import app.afterhours.resources.inter_medium
+import app.afterhours.resources.inter_regular
+import app.afterhours.resources.inter_semibold
+import kotlinx.serialization.Serializable
+import org.jetbrains.compose.resources.Font
 import org.jetbrains.compose.resources.painterResource
 
 
 /** What each platform provides: where to keep things, how to play audio, and how to open links. */
 interface Platform {
     val name: String
+    /** True on tablets and phones, which get the layouts made for touch: a floating sidebar, or a tab bar, over pages that slide. */
+    val touch: Boolean get() = false
+    /** Whether this device can blur what's behind the floating surfaces. */
+    val blur: Boolean get() = true
     val storage: Storage
     val player: AudioPlayer
     fun openUrl(url: String)
@@ -123,6 +108,21 @@ interface Platform {
     fun clearCache(id: String): Boolean = false
     /** Lets phones on the same Wi-Fi use this computer's AfterhoursNex (desktop only). */
     val phone: PhoneLink? get() = null
+
+    // ---- tablets and phones ----
+    /** The system's back gesture as it happens: how far it has come (0 to 1), then whether it was carried through. */
+    @Composable fun BackGesture(enabled: Boolean, onProgress: (Float) -> Unit, onEnd: (Boolean) -> Unit) {}
+    val canShare: Boolean get() = false
+    /** Offers [text] to other apps. */
+    fun share(text: String) {}
+    /** Whether [showOutputs] can open the system's list of speakers and headphones. */
+    val canChooseOutput: Boolean get() = false
+    fun showOutputs() {}
+    /** Whether another window can open next to this one, at a show ("" for Listen Now). */
+    val canOpenWindow: Boolean get() = false
+    fun openWindow(sid: String) {}
+    /** Colours the system's own bars to suit what's under them: light symbols over something [dark]. */
+    @Composable fun SystemBars(dark: Boolean) {}
 }
 
 data class PhoneState(val on: Boolean = false, val url: String = "", val error: String = "", val qr: List<BooleanArray>? = null)
@@ -136,134 +136,26 @@ interface PhoneLink {
 
 class PickedFile(val name: String, val bytes: ByteArray)
 
+@Serializable
 sealed interface Screen {
-    data object Home : Screen
-    data object Discover : Screen
-    data object Shelf : Screen
-    data object Search : Screen
-    data object Prefs : Screen
-    data class ShowPage(val sid: String) : Screen
-    data object Stations : Screen
-    /** One episode from a search, before deciding: its cover, show, notes, and Play. */
-    data class EpisodePreview(val ep: Episode, val show: String, val feedUrl: String = "") : Screen
+    @Serializable data object Home : Screen
+    @Serializable data object Discover : Screen
+    @Serializable data object Shelf : Screen
+    @Serializable data object Search : Screen
+    @Serializable data object Prefs : Screen
+    /** One part of Settings on a page of its own, on phones. */
+    @Serializable data class PrefsPage(val part: String) : Screen
+    @Serializable data class ShowPage(val sid: String) : Screen
+    @Serializable data object Stations : Screen
+    /** One episode: its cover, show, notes, and Play. */
+    @Serializable data class EpisodePreview(val ep: Episode, val show: String, val feedUrl: String = "") : Screen
     /** A show to look at before adding it: its feed, or a directory search (and website) to find one. */
-    data class Preview(val title: String, val feedUrl: String = "", val term: String = "", val country: String = "us", val site: String = "", val image: String = "") : Screen
+    @Serializable data class Preview(val title: String, val feedUrl: String = "", val term: String = "", val country: String = "us", val site: String = "", val image: String = "") : Screen
 }
 
-class AppState(val platform: Platform, val scope: CoroutineScope) {
-    /** Feeds, the directory and playback work off the main thread; one failed task never stops the others. */
-    private val work = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> println("Afterhours: ${e.message}") })
-    val library: Library
-    val playback: Playback
-    /** The playing episode's id, and whether it's playing: they change rarely, so lists can follow them cheaply. */
-    val currentId: StateFlow<String?>
-    val playingNow: StateFlow<Boolean>
-    val stack = mutableStateListOf<Screen>(Screen.Home)
-    var nowPlaying by mutableStateOf(false)
-    var searchTerm by mutableStateOf("")
-    val snackbar = SnackbarHostState()
+class Tab(val screen: Screen, val label: String, val icon: ImageVector)
 
-    // ---- updates: a new release on GitHub ----
-    private val _update = kotlinx.coroutines.flow.MutableStateFlow<Release?>(null)
-    val update: StateFlow<Release?> = _update
-    var updateNote by mutableStateOf("")
-
-    /** Looks for a newer release, at most about once a day unless [force]d. */
-    fun checkUpdates(force: Boolean) {
-        val s = library.settings.value
-        if (!force && (!s.checkUpdates || Clock.now() - s.lastUpdateCheck < 20 * 3_600_000L)) return
-        val repo = s.updateRepo.ifBlank { AppInfo.REPO }
-        if (repo.isBlank()) { if (force) updateNote = "Add the GitHub repository AfterhoursNex is released from."; return }
-        updateNote = if (force) "Checking…" else ""
-        work.launch {
-            try {
-                val r = Updates.latest(repo, platform.name)
-                library.updateSettings { it.copy(lastUpdateCheck = Clock.now()) }
-                _update.value = r?.takeIf { Updates.newer(it.version, AppInfo.VERSION) && (force || it.version != s.skippedVersion) }
-                updateNote = if (_update.value == null) "AfterhoursNex is up to date." else ""
-            } catch (e: Exception) {
-                updateNote = e.message ?: "Couldn’t check for updates."
-            }
-        }
-    }
-
-    fun skipUpdate() {
-        val r = _update.value ?: return
-        library.updateSettings { it.copy(skippedVersion = r.version) }
-        _update.value = null
-    }
-    val translator = Translator(platform.storage)
-
-    /** Translates the lines around the one being spoken, in the background. */
-    fun translateAhead(cues: List<Cue>, active: Int, target: String, s: Settings) {
-        if (cues.isEmpty()) return
-        val from = (active - 1).coerceAtLeast(0)
-        val lines = cues.subList(from.coerceAtMost(cues.size), (from + 6).coerceAtMost(cues.size)).map { it.text }
-        work.launch { translator.ensure(lines, target, s) }
-    }
-
-    /** Everything that can be cleaned, with its size. */
-    fun cacheItems(ctx: PlatformContext): List<CacheItem> {
-        val st = platform.storage
-        fun stored(id: String, label: String, prefix: String, note: String, everyday: Boolean): CacheItem {
-            val names = st.list(prefix)
-            return CacheItem(id, label, names.sumOf { st.bytes(it) }, names.size, note, everyday)
-        }
-        val art = runCatching { SingletonImageLoader.get(ctx).diskCache?.size }.getOrNull() ?: 0L
-        return listOf(
-            CacheItem("art", "Cover art", art, -1, "Downloaded again as you browse.", true),
-            stored("episodes", "Episode lists", "eps-", "Downloaded again from each show’s feed.", true),
-            stored("translations", "Caption translations", "tr-", "Translated again when needed.", true),
-            stored("captions", "Saved captions", "cap-", "Transcripts, your caption files and auto captions, kept so they load instantly.", false),
-        ) + platform.cacheItems()
-    }
-
-    fun clearCache(id: String, ctx: PlatformContext): Boolean = when (id) {
-        "art" -> runCatching { SingletonImageLoader.get(ctx).let { it.diskCache?.clear(); it.memoryCache?.clear() } }.isSuccess
-        "episodes" -> { library.clearEpisodeCache(); true }
-        "translations" -> { translator.clear(); true }
-        "captions" -> { library.clearSavedCaptions(); true }
-        else -> platform.clearCache(id)
-    }
-
-    init {
-        Clock.now = { platform.now() }
-        Clock.utcOffsetMinutes = { platform.utcOffsetMinutes() }
-        Net.charsetDecoder = { bytes, charset -> platform.decode(bytes, charset) }
-        library = Library(platform.storage, work)
-        library.load()
-        playback = Playback(platform.player, library, work)
-        playback.engine = platform.captions
-        Paired.link = library.settings.value.companion
-        Covers.attach(platform.storage)
-        work.launch { library.settings.collect { s -> Paired.link = s.companion; playback.engine = platform.captions } }
-        currentId = playback.current.map { it?.id }.distinctUntilChanged().stateIn(work, SharingStarted.Eagerly, playback.current.value?.id)
-        playingNow = playback.state.map { it.playing }.distinctUntilChanged().stateIn(work, SharingStarted.Eagerly, false)
-    }
-
-    val screen: Screen get() = stack.last()
-    fun tab(s: Screen) { stack.clear(); stack.add(s) }
-    fun open(s: Screen) { stack.add(s) }
-    fun back(): Boolean = when {
-        nowPlaying -> { nowPlaying = false; true }
-        stack.size > 1 -> { stack.removeAt(stack.lastIndex); true }
-        else -> false
-    }
-    fun say(text: String) { scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(text) } }
-
-    /** A message with an Undo button. */
-    fun sayUndo(text: String, undo: () -> Unit) {
-        scope.launch {
-            snackbar.currentSnackbarData?.dismiss()
-            if (snackbar.showSnackbar(text, actionLabel = tr("Undo"), duration = androidx.compose.material3.SnackbarDuration.Long) ==
-                androidx.compose.material3.SnackbarResult.ActionPerformed) undo()
-        }
-    }
-}
-
-private data class Tab(val screen: Screen, val label: String, val icon: ImageVector)
-
-private val TABS = listOf(
+val TABS = listOf(
     Tab(Screen.Home, "Listen Now", WebIcons.Home),
     Tab(Screen.Discover, "Discover", WebIcons.Sparkle),
     Tab(Screen.Shelf, "Library", WebIcons.Stack),
@@ -272,21 +164,35 @@ private val TABS = listOf(
 )
 
 /**
- * The whole app, laid out like the Afterhours web app: a sidebar and a floating player bar on wide windows,
- * a tab bar and a mini player on phones. [backHandler] lets the platform hook up its back button (Android's, for example).
+ * The whole app, laid out like the Afterhours web app: a sidebar and a floating player bar on wide windows, a tab bar and a mini
+ * player on narrow ones; tablets and phones get [TouchShell] instead. [core] is what every window shares, and [backHandler] lets
+ * the platform hook up its back button. [onReady] hands the window's state to the platform, for its keyboard and its links.
  */
 @Composable
-fun App(platform: Platform, backHandler: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> }) {
-    setSingletonImageLoaderFactory { ctx -> ImageLoader.Builder(ctx).memoryCache { MemoryCache.Builder().maxSizePercent(ctx, 0.04).build() }.build() }
+fun App(platform: Platform, core: AppCore = remember { AppCore(platform) }, onReady: (AppState) -> Unit = {},
+        backHandler: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> }) {
     val scope = rememberCoroutineScope()
-    val app = remember { AppState(platform, scope) }
-    LaunchedEffect(Unit) { app.library.startSetup(); app.checkUpdates(force = false) }
+    val app = rememberSaveable(core, saver = Saver<AppState, String>(save = { it.places() }, restore = { AppState(core, scope, it) })) { AppState(core, scope) }
+    LaunchedEffect(app) { core.wake(); onReady(app) }
     val settings by app.library.settings.collectAsState()
-    var intro by remember { mutableStateOf(app.library.settings.value.intro) }
+    var intro by rememberSaveable { mutableStateOf(app.library.settings.value.intro) }
     val lang = I18n.pick(settings.language, platform.locale())
     I18n.lang = lang
-    key(lang) { AfterhoursTheme(settings.theme) {
-        backHandler(app.nowPlaying || app.stack.size > 1) { app.back() }
+    if (platform.touch) {
+        val inter = FontFamily(Font(Res.font.inter_regular, FontWeight.Normal), Font(Res.font.inter_medium, FontWeight.Medium),
+            Font(Res.font.inter_semibold, FontWeight.SemiBold), Font(Res.font.inter_bold, FontWeight.Bold))
+        remember(inter) { TypeSet.forTouch(inter).also { if (Type.set != it) Type.set = it } }       // before anything below is composed, so nothing is laid out twice
+    }
+    val opening = @Composable {
+        if (intro) Intro {
+            intro = false
+            // on a tablet or phone it plays once; Settings › Appearance brings it back for every time
+            if (platform.touch && !settings.introSeen) app.library.updateSettings { it.copy(intro = false, introSeen = true) }
+        }
+    }
+    key(lang) { CompositionLocalProvider(LocalTouch provides platform.touch) { AfterhoursTheme(settings.theme) {
+        if (platform.touch) { TouchShell(app); opening(); return@AfterhoursTheme }
+        backHandler(app.nowPlaying || app.pages.size > 1) { app.back() }
         val backdrop = remember { Backdrop() }
         CompositionLocalProvider(LocalGlass provides settings.glass.coerceIn(0f, 1f), LocalBackdrop provides if (settings.lessEffects) null else backdrop) {
         val playing by app.playback.current.collectAsState()
@@ -339,11 +245,12 @@ fun App(platform: Platform, backHandler: @Composable (enabled: Boolean, onBack: 
                     scaleOut(tween(240, easing = Motion.EaseIn), targetScale = 0.985f)) {
                 NowPlaying(app)
             }
-            if (intro) Intro { intro = false }
+            ShowQuestions(app)
+            opening()
             platform.ResizeEdges()
         }
         }
-    } }
+    } } }
 }
 
 /** A page, with the web app's margins: 4% of the page's width, between 20 and 48 points. */
@@ -363,13 +270,14 @@ private fun Page(app: AppState, compact: Boolean, width: Dp, bottom: Dp) {
 }
 
 @Composable
-private fun Content(app: AppState, screen: Screen) {
+fun Content(app: AppState, screen: Screen) {
     when (val s = screen) {
         Screen.Home -> HomeScreen(app)
         Screen.Discover -> DiscoverScreen(app)
         Screen.Shelf -> ShelfScreen(app)
         Screen.Search -> SearchScreen(app)
         Screen.Prefs -> SettingsScreen(app)
+        is Screen.PrefsPage -> SettingsPartScreen(app, s.part)
         is Screen.ShowPage -> ShowScreen(app, s.sid)
         Screen.Stations -> RadioScreen(app)
         is Screen.Preview -> PreviewScreen(app, s)
@@ -383,7 +291,7 @@ private fun Sidebar(app: AppState, modifier: Modifier) {
     val shows by app.library.shows.collectAsState()
     val settings by app.library.settings.collectAsState()
     var term by remember { mutableStateOf("") }
-    val root = app.stack.first()
+    val root = app.root
     val current = app.screen
     Column(modifier.width(248.dp).fillMaxHeight().background(look.side.copy(alpha = 1f - 0.45f * LocalGlass.current)).padding(horizontal = 12.dp)) {
         Box(Modifier.fillMaxWidth().height(app.platform.chromeTop)) { app.platform.DragArea(Modifier.fillMaxSize()) }
@@ -496,7 +404,7 @@ private fun MiniPlayer(app: AppState, modifier: Modifier) {
 /** The phone's tab bar: translucent, with the selected tab in the accent colour and a small bar above it. */
 @Composable
 private fun TabBar(app: AppState) {
-    val root = app.stack.first()
+    val root = app.root
     Column(Modifier.fillMaxWidth().frosted(androidx.compose.ui.graphics.RectangleShape, look.bg.copy(alpha = 0.76f - 0.4f * LocalGlass.current))) {
         Separator()
         Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).height(56.dp)) {

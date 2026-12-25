@@ -4,14 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -21,6 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.afterhours.core.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -45,12 +44,26 @@ fun PreviewScreen(app: AppState, p: Screen.Preview) {
             feedUrl = url
             info = Peek.feed(url)
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             error = tr(e.message ?: "Couldn’t load episodes.")
         }
     }
     val onShelf = shows.firstOrNull { (feedUrl.isNotBlank() && it.feedUrl == feedUrl) || it.title.equals(p.title, ignoreCase = true) }
     val title = info?.title?.ifBlank { null } ?: p.title
     val image = info?.image?.ifBlank { null } ?: p.image
+    val add = {
+        if (!adding && feedUrl.isNotBlank()) {
+            adding = true
+            scope.launch {
+                try {
+                    val s = app.library.addByLink(feedUrl)
+                    app.say(tr("Added ${s.title} to your library."))
+                    app.swap(Screen.ShowPage(s.sid))
+                } catch (e: FetchException) { app.say(tr(e.message ?: "Couldn’t add that show.")) } finally { adding = false }
+            }
+        }
+    }
+    if (LocalTouch.current) { TouchPreviewPage(app, title, image, info, error, onShelf, adding, add); return }
     val hue = remember(title) { hueOf(title) }
     val tint = Color.hsl(hue, 0.5f, if (look.dark) 0.24f else 0.86f)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad()) {
@@ -67,17 +80,7 @@ fun PreviewScreen(app: AppState, p: Screen.Preview) {
                             info?.author?.takeIf { it.isNotBlank() }?.let { Text(it, style = Type.body, color = look.text2, modifier = Modifier.padding(top = 4.dp)) }
                             Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (onShelf != null) Pill(tr("Open"), WebIcons.Stack, filled = true, big = true, onClick = { app.open(Screen.ShowPage(onShelf.sid)) })
-                                else Pill(tr(if (adding) "Adding…" else "Add to library"), WebIcons.Plus, filled = true, big = true, onClick = {
-                                    if (adding || feedUrl.isBlank()) return@Pill
-                                    adding = true
-                                    scope.launch {
-                                        try {
-                                            val s = app.library.addByLink(feedUrl)
-                                            app.say(tr("Added ${s.title} to your library."))
-                                            app.stack.removeAt(app.stack.lastIndex); app.open(Screen.ShowPage(s.sid))
-                                        } catch (e: FetchException) { app.say(tr(e.message ?: "Couldn’t add that show.")) } finally { adding = false }
-                                    }
-                                })
+                                else Pill(tr(if (adding) "Adding…" else "Add to library"), WebIcons.Plus, filled = true, big = true, onClick = add)
                             }
                         }
                     }
@@ -89,7 +92,7 @@ fun PreviewScreen(app: AppState, p: Screen.Preview) {
         }
         when {
             error != null -> item { Text(error!!, style = Type.body, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = gutter, vertical = 16.dp)) }
-            info == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 20.dp).clip(CircleShape), color = look.accent, trackColor = look.fill2) }
+            info == null -> item { Busy() }
             else -> {
                 val list = info!!.episodes.take(80)
                 item { SectionTitle(tr("Episodes"), tr("Play any of them before you decide.")) }
@@ -106,9 +109,9 @@ private val REGIONS = listOf("" to "Near you", "JP" to "日本", "CN" to "中国
 @Composable
 fun RadioScreen(app: AppState) {
     val near = remember { app.platform.locale().split('-', '_').drop(1).firstOrNull { it.length == 2 }?.uppercase() ?: "US" }
-    var region by remember { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
-    var term by remember { mutableStateOf("") }
+    var region by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var term by rememberSaveable { mutableStateOf("") }
     var stations by remember { mutableStateOf<List<Station>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val code = region.ifBlank { near }
@@ -118,23 +121,28 @@ fun RadioScreen(app: AppState) {
         try {
             // the desktop player takes MP3 and AAC streams (and HLS); Android plays them all
             stations = Radio.stations(code, term).filter { android || it.hls == 1 || it.codec.uppercase() in setOf("MP3", "AAC", "AAC+", "") }
+        } catch (e: CancellationException) { throw e
         } catch (e: Exception) { error = tr(e.message ?: "The radio directory didn’t answer.") }
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad()) {
+    val touch = LocalTouch.current
+    val two = twoAbreast
+    PageTop(tr("Radio"))
+    PageList {
         item { PageTitle(tr("Radio"), tr("Public FM and AM stations, live from around the world.")) }
         item {
-            LazyRow(Modifier.padding(top = 18.dp), contentPadding = PaddingValues(horizontal = gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChipRow(Modifier.padding(top = if (touch) 10.dp else 18.dp)) {
                 items(REGIONS) { (c, label) -> Chip(if (c.isEmpty()) tr(label) else label, region == c) { region = c } }
             }
         }
         item {
-            SearchBox(query, { query = it }, tr("Find a station"), onSubmit = { term = query.trim() },
+            SearchBox(query, { query = it; if (touch && it.isEmpty()) term = "" }, tr("Find a station"), onSubmit = { term = query.trim() },
                 modifier = Modifier.fillMaxWidth().padding(start = gutter, end = gutter, top = 14.dp, bottom = 6.dp), height = 38.dp)
         }
         when {
             error != null -> item { Text(error!!, style = Type.body, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = gutter, vertical = 14.dp)) }
-            stations == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 20.dp).clip(CircleShape), color = look.accent, trackColor = look.fill2) }
+            stations == null -> item { Busy() }
             stations!!.isEmpty() -> item { Text(tr("No stations found."), style = Type.body, color = look.text2, modifier = Modifier.padding(horizontal = gutter, vertical = 14.dp)) }
+            touch -> rows(stations!!, two, inset = 66.dp, key = { it.stationuuid }) { s -> StationRow(app, s) }
             else -> items(stations!!, key = { it.stationuuid }) { s -> StationRow(app, s) }
         }
         item {
@@ -164,7 +172,7 @@ private fun StationRow(app: AppState, s: Station) {
             Pill(tr(if (on && playingNow) "Playing" else "Listen"), if (on && playingNow) WebIcons.Wave else WebIcons.Play, filled = on && playingNow,
                 onClick = { if (on) app.playback.toggle() else app.playback.play(ep, listOf(ep)) })
         }
-        Separator()
+        if (!LocalTouch.current) Separator()
     }
 }
 
@@ -182,7 +190,7 @@ fun TopicResult(app: AppState, h: EpisodeHit) {
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
                 Text(listOf(h.show, if (h.date > 0) fmtDate(h.date) else "").filter { it.isNotBlank() }.joinToString(" · "), style = Type.meta, color = look.accent, maxLines = 1)
                 Text(h.title, style = Type.epTitle, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-                if (h.desc.isNotBlank()) Text(h.desc, style = Type.epDesc, color = look.text2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                if (h.desc.isNotBlank()) Text(remember(h.desc) { blurb(h.desc) }, style = Type.epDesc, color = look.text2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Pill(if (on && playingNow) tr("Playing") else fmtLength(h.durationSec).ifBlank { tr("Play") }, if (on && playingNow) WebIcons.Wave else WebIcons.Play,
                         filled = on && playingNow, onClick = { if (on) app.playback.toggle() else app.playback.play(ep, listOf(ep)) })
@@ -191,7 +199,7 @@ fun TopicResult(app: AppState, h: EpisodeHit) {
                 }
             }
         }
-        Separator()
+        if (!LocalTouch.current) Separator()
     }
 }
 
@@ -212,7 +220,7 @@ fun VideoResult(app: AppState, v: VideoHit) {
             Pill(tr(if (on && playingNow) "Playing" else "Listen"), if (on && playingNow) WebIcons.Wave else WebIcons.Play, filled = on && playingNow,
                 onClick = { if (on) app.playback.toggle() else app.playback.play(ep, listOf(ep)) })
         }
-        Separator()
+        if (!LocalTouch.current) Separator()
     }
 }
 
@@ -227,7 +235,11 @@ fun EpisodePreviewScreen(app: AppState, p: Screen.EpisodePreview) {
     val name = p.show.ifBlank { ep.title }
     val hue = remember(name) { hueOf(name) }
     val tint = Color.hsl(hue, 0.5f, if (look.dark) 0.24f else 0.86f)
-    val openShow = { app.open(Screen.Preview(title = p.show, feedUrl = p.feedUrl, image = ep.image)) }
+    val shows by app.library.shows.collectAsState()
+    // the show's own page when it's on the shelf, and otherwise a look at it
+    val shelved = remember(shows, p) { shows.firstOrNull { it.sid == ep.sid || p.feedUrl.isNotBlank() && it.feedUrl == p.feedUrl } }
+    val openShow = { app.open(if (shelved != null) Screen.ShowPage(shelved.sid) else Screen.Preview(title = p.show, feedUrl = p.feedUrl, image = ep.image)) }
+    if (LocalTouch.current) { TouchEpisodePage(app, ep, shelved?.name ?: p.show, openShow.takeIf { shelved != null || p.feedUrl.isNotBlank() }); return }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad()) {
         item {
             Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(tint, look.bg.copy(alpha = 0f))))) {

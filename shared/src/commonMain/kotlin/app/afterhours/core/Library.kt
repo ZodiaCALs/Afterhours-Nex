@@ -1,29 +1,38 @@
 package app.afterhours.core
 
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
-/** Where the library is kept; each platform supplies one. */
-interface Storage {
-    fun read(name: String): String?
-    fun write(name: String, text: String)
-    fun delete(name: String)
-    fun list(prefix: String): List<String> = emptyList()
-    /** How much space a stored file takes. */
-    fun bytes(name: String): Long = read(name)?.encodeToByteArray()?.size?.toLong() ?: 0L
-}
+/** How a feed looked when it was last read, so one that hasn't changed isn't downloaded or read again. */
+@Serializable
+internal data class FeedMark(val url: String = "", val etag: String = "", val modified: String = "", val hash: Int = 0, val at: Long = 0)
 
 data class SetupState(val total: Int = 0, val done: Int = 0, val running: Boolean = false, val note: String = "")
 
@@ -35,6 +44,7 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
     private val progressMap = MapSerializer(String.serializer(), Progress.serializer())
     private val stringList = ListSerializer(String.serializer())
     private val cueList = ListSerializer(Cue.serializer())
+    private val markMap = MapSerializer(String.serializer(), FeedMark.serializer())
 
     private val _shows = MutableStateFlow<List<Show>>(emptyList())
     val shows: StateFlow<List<Show>> = _shows.asStateFlow()
@@ -50,46 +60,112 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
     val loading: StateFlow<Set<String>> = _loading.asStateFlow()
     private val _errors = MutableStateFlow<Map<String, String>>(emptyMap())
     val errors: StateFlow<Map<String, String>> = _errors.asStateFlow()
-    private var removed: Set<String> = emptySet()
+    @Volatile private var removed: Set<String> = emptySet()
+    private val marks = MutableStateFlow<Map<String, FeedMark>>(emptyMap())
 
-    fun load() {
+    private val _ready = MutableStateFlow(false)
+    /** True once the shows, progress and settings have been read. The episode lists follow; [complete] says when they're all in. */
+    val ready: StateFlow<Boolean> = _ready.asStateFlow()
+    private val _complete = MutableStateFlow(false)
+    val complete: StateFlow<Boolean> = _complete.asStateFlow()
+
+    /** Episodes started but not finished, most recent first. Worked out in the background, whenever progress or the shelf changes. */
+    val upNext: StateFlow<List<Episode>> = combine(_progress, _episodes) { _, _ -> findUpNext() }.distinctUntilChanged().flowOn(Dispatchers.Default)
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+    /** The newest episodes across the shelf. */
+    val latest: StateFlow<List<Episode>> = _episodes.map { findLatest() }.distinctUntilChanged().flowOn(Dispatchers.Default)
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    private var settingsRead = false
+    /** Reads only the settings: quick, and the first frame needs them for its colours and language. */
+    fun loadSettings() {
         _settings.value = read("settings.json") { json.decodeFromString(Settings.serializer(), it) } ?: Settings()
-        _progress.value = read("progress.json") { json.decodeFromString(progressMap, it) } ?: emptyMap()
-        removed = read("removed.json") { json.decodeFromString(stringList, it).toSet() } ?: emptySet()
-        val saved = read("shows.json") { json.decodeFromString(showList, it) }
-        val shows = saved.orEmpty().toMutableList()
-        for (p in Catalog.data.presets) {   // poster shows not on the shelf yet, unless they were removed
-            val sid = "p-" + p.key
-            if (shows.none { it.sid == sid } && p.key !in removed)
-                shows.add(Show(sid = sid, title = p.title, author = p.author.ifBlank { p.artist }, cat = p.cat, preset = p.key, status = "pending", link = p.site))
-        }
-        _shows.value = shows
-        _episodes.value = shows.associate { s -> s.sid to (read("eps-${s.sid}.json") { json.decodeFromString(episodeList, it) } ?: emptyList()) }
-        if (saved == null) saveShows()
+        settingsRead = true
     }
 
+    /** Reads the shelf in the background: the shows and progress first, then the episode lists, several at once. */
+    suspend fun load() = withContext(Dispatchers.Default) {
+        if (!settingsRead) loadSettings()
+        // Android can have an episode playing before this has run (resumed from its media controls), so what's here already is kept
+        val listened = read("progress.json") { json.decodeFromString(progressMap, it) }.orEmpty()
+        _progress.update { now -> listened + now }
+        val marked = read("feeds.json") { json.decodeFromString(markMap, it) }.orEmpty()
+        marks.update { now -> marked + now }
+        removed = removed + read("removed.json") { json.decodeFromString(stringList, it) }.orEmpty()
+        val saved = read("shows.json") { json.decodeFromString(showList, it) }
+        val shows = saved.orEmpty().toMutableList()
+        val have = shows.mapTo(HashSet()) { it.sid }
+        for (p in Catalog.data.presets) {   // poster shows not on the shelf yet, unless they were removed
+            val sid = "p-" + p.key
+            if (sid !in have && p.key !in removed)
+                shows.add(Show(sid = sid, title = p.title, author = p.author.ifBlank { p.artist }, cat = p.cat, preset = p.key, status = "pending", link = p.site))
+        }
+        _shows.update { now -> shows + now.filter { n -> shows.none { it.sid == n.sid } } }
+        if (saved == null) saveShows()
+        _ready.value = true
+        early.getAndUpdate { null }.orEmpty().forEach { (name, text) -> storage.write(name, text) }
+        for (part in shows.chunked(12)) {
+            val lists = coroutineScope { part.map { s -> async { s.sid to readEpisodes(s.sid) } }.awaitAll() }
+            _episodes.update { now -> lists.toMap() + now }      // a list that was refreshed meanwhile is newer: it stays
+        }
+        _complete.value = true
+    }
+
+    private fun readEpisodes(sid: String): List<Episode> =
+        read("eps-$sid.json") { newestFirst(json.decodeFromString(episodeList, it).distinctBy { e -> e.id }) } ?: emptyList()
+
     private inline fun <T> read(name: String, parse: (String) -> T): T? = try { storage.read(name)?.let(parse) } catch (e: Exception) { null }
-    private fun saveShows() = storage.write("shows.json", json.encodeToString(showList, _shows.value))
-    private fun saveEpisodes(sid: String) = storage.write("eps-$sid.json", json.encodeToString(episodeList, _episodes.value[sid].orEmpty()))
-    private fun saveProgress() = storage.write("progress.json", json.encodeToString(progressMap, _progress.value))
+
+    /** What was to be written before the shelf had been read. It waits until then, so a half-empty shelf never replaces the saved one; null from then on. */
+    private val early = MutableStateFlow<Map<String, () -> String>?>(emptyMap())
+    private fun keep(name: String, text: () -> String) {
+        early.update { it?.plus(name to text) }
+        if (early.value == null) storage.write(name, text)
+    }
+
+    private fun saveShows() = keep("shows.json") { json.encodeToString(showList, _shows.value) }
+    private fun saveEpisodes(sid: String) = storage.write("eps-$sid.json") { json.encodeToString(episodeList, _episodes.value[sid].orEmpty()) }
+    private fun saveRemoved() = keep("removed.json") { json.encodeToString(stringList, removed.toList()) }
+
+    @Volatile private var unsaved = false
+    /** Writes any listening progress that's only in memory so far. The app calls this when it goes to the background or closes. */
+    fun saveProgress() {
+        if (!unsaved) return
+        unsaved = false
+        keep("progress.json") { json.encodeToString(progressMap, _progress.value) }
+    }
 
     // ---- reading ----
     fun show(sid: String): Show? = _shows.value.firstOrNull { it.sid == sid }
-    fun episode(id: String): Episode? = _episodes.value.values.asSequence().flatten().firstOrNull { it.id == id }
-    fun sorted(sid: String): List<Episode> = _episodes.value[sid].orEmpty().let { list ->
-        if (_settings.value.sort == "oldest") list.sortedBy { it.date } else list.sortedByDescending { it.date }
+
+    /** A show's episodes by id, put together the first time one is looked for, and again only when that show's list changes. */
+    private class Index(val list: List<Episode>) { val byId: Map<String, Episode> = list.associateBy { it.id } }
+    private val indexes = MutableStateFlow<Map<String, Index>>(emptyMap())
+    private fun index(sid: String, list: List<Episode>): Index =
+        indexes.value[sid]?.takeIf { it.list === list } ?: Index(list).also { fresh -> indexes.update { it + (sid to fresh) } }
+
+    fun episode(id: String): Episode? = _episodes.value.entries.firstNotNullOfOrNull { (sid, list) -> index(sid, list).byId[id] }
+
+    /** A show's episodes in the listener's order. They're kept newest first, so neither order needs sorting again. */
+    fun sorted(sid: String): List<Episode> = _episodes.value[sid].orEmpty().let { if (_settings.value.sort == "oldest") it.asReversed() else it }
+
+    private fun newestFirst(list: List<Episode>): List<Episode> {
+        for (i in 1 until list.size) if (list[i].date > list[i - 1].date) return list.sortedByDescending { it.date }
+        return list
     }
-    /** Episodes started but not finished, most recent first. */
-    fun upNext(): List<Episode> = _progress.value.entries.filter { !it.value.done && it.value.t > 10 }
-        .sortedByDescending { it.value.at }.mapNotNull { episode(it.key) }.take(12)
-    fun latest(limit: Int = 40): List<Episode> = _episodes.value.values.flatMap { it.sortedByDescending { e -> e.date }.take(4) }
-        .sortedByDescending { it.date }.take(limit)
+
+    private fun findUpNext(): List<Episode> {
+        val started = _progress.value.entries.filter { !it.value.done && it.value.t > 10 }.sortedByDescending { it.value.at }
+        return started.asSequence().mapNotNull { episode(it.key) }.take(12).toList()
+    }
+
+    private fun findLatest(limit: Int = 40): List<Episode> = _episodes.value.values.flatMap { it.take(4) }.sortedByDescending { it.date }.take(limit)
 
     // ---- first launch: find the 30 poster shows ----
     fun startSetup() {
-        if (_setup.value.running) return
+        if (!_ready.value || _setup.value.running) return
         val pending = _shows.value.filter { it.status == "pending" }
-        refreshAll()   // the shows already found get fresh episodes straight away
+        refreshAll()   // the shows already found get fresh episodes straight away, unless they were just looked at
         if (pending.isEmpty()) return
         val presets = _shows.value.count { it.preset != null }
         _setup.value = SetupState(total = presets, done = presets - pending.size, running = true)
@@ -145,15 +221,22 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
     // ---- keeping episodes up to date ----
     fun refresh(sid: String) { scope.launch { refreshNow(sid) } }
 
-    fun refreshAll() {
-        scope.launch {
-            val gate = Semaphore(4)
-            for (s in _shows.value.filter { it.status == "ready" }) launch { gate.withPermit { refreshNow(s.sid) } }
-        }
+    /** Looks for new episodes of every show; a show looked at in the last quarter of an hour is left alone, unless [force]d. */
+    fun refreshAll(force: Boolean = false) { scope.launch { refreshEvery(force) } }
+
+    /** The same, returning when they've all been looked at. */
+    suspend fun refreshEvery(force: Boolean = false) = coroutineScope {
+        _complete.first { it }                           // only then is it clear which lists are here already
+        val gate = Semaphore(4)
+        val old = Clock.now() - 15 * 60_000L
+        for (s in _shows.value.filter { it.status == "ready" && (force || _episodes.value[it.sid].isNullOrEmpty() || (marks.value[it.sid]?.at ?: 0L) < old) })
+            launch { gate.withPermit { refreshNow(s.sid) } }
     }
 
     /** Fetches a show's episodes. Returns an error message, or null when it worked. */
-    suspend fun refreshNow(sid: String): String? {
+    suspend fun refreshNow(sid: String): String? = withContext(Dispatchers.Default) { fetchShow(sid) }
+
+    private suspend fun fetchShow(sid: String): String? {
         val show = show(sid) ?: return null
         if (show.source == "local") return null           // files on this device: nothing to fetch
         if (show.status != "ready" || sid in _loading.value) return null
@@ -180,6 +263,7 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
                 }
             }
             _errors.update { it - sid }
+            mark(sid) { it.copy(at = Clock.now()) }
             return null
         } catch (e: CancellationException) {
             throw e
@@ -194,21 +278,35 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
 
     private suspend fun readFeed(sid: String) {
         val show = show(sid) ?: return
-        val f = Net.fetch(show.feedUrl)
+        val last = marks.value[sid]?.takeIf { it.url == show.feedUrl && !_episodes.value[sid].isNullOrEmpty() }
+        val f = Net.fetch(show.feedUrl, etag = last?.etag.orEmpty(), modified = last?.modified.orEmpty())
+        if (f.unchanged) return
+        val hash = f.bytes.contentHashCode()
+        val now = FeedMark(show.feedUrl, f.etag, f.modified, hash, Clock.now())
+        if (hash == last?.hash) { mark(sid) { now }; return }   // some sites always send the whole feed: at least it needn't be read again
         val info = Feeds.parse(f.text, sid, f.finalUrl)
         if (info.episodes.isEmpty()) throw FetchException("This feed has no playable episodes.")
         replace(show.copy(title = show.title.ifBlank { info.title }, author = show.author.ifBlank { info.author }, image = show.image.ifBlank { info.image },
             description = info.description.ifBlank { show.description }, link = show.link.ifBlank { info.link }))
         setEpisodes(sid, info.episodes)
+        mark(sid) { now }
+    }
+
+    private fun mark(sid: String, change: (FeedMark) -> FeedMark) {
+        marks.update { it + (sid to change(it[sid] ?: FeedMark())) }
+        keep("feeds.json") { json.encodeToString(markMap, marks.value) }
     }
 
     private fun replace(show: Show) {
+        if (_shows.value.any { it.sid == show.sid && it == show }) return        // nothing new to keep
         _shows.update { list -> list.map { if (it.sid == show.sid) show else it } }
         saveShows()
     }
 
     private fun setEpisodes(sid: String, all: List<Episode>) {
-        val list = all.map { if (it.desc.length > 1000) it.copy(desc = it.desc.take(1000) + "…") else it }   // long show notes cost memory
+        val tidy = all.distinctBy { it.id }.map { if (it.desc.length > NOTES) it.copy(desc = it.desc.take(NOTES) + "…") else it }   // long show notes cost memory
+        val list = newestFirst(tidy)
+        if (_episodes.value[sid] == list) return
         _episodes.update { it + (sid to list) }
         saveEpisodes(sid)
     }
@@ -225,7 +323,6 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         return s
     }
 
-    /** Adds a show from a feed, an Apple Podcasts link or the show's website. */
     /** Audio files from this device (MP3, Ogg, FLAC and the rest), kept together as one show. */
     fun addLocal(files: List<LocalAudio>): Show {
         val sid = "local"
@@ -254,9 +351,12 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         return s
     }
 
-    suspend fun addByLink(url: String): Show {
+    /** Adds a show from a feed, an Apple Podcasts link or the show's website. */
+    suspend fun addByLink(url: String): Show = withContext(Dispatchers.Default) { _ready.first { it }; add(url) }
+
+    private suspend fun add(url: String): Show {
         if (Video.handles(url)) return addVideo(url)
-        Regex("podcasts\\.apple\\.com/.*?/id(\\d+)").find(url)?.groupValues?.get(1)?.toLongOrNull()?.let { id ->
+        Links.appleId(url)?.let { id ->
             val a = Apple.lookup(id) ?: throw FetchException("Apple doesn’t list a public feed for that show.")
             return addFromApple(a)
         }
@@ -287,7 +387,7 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
     suspend fun changeSource(sid: String, url: String): String? {
         val show = show(sid) ?: return null
         return try {
-            val c = Crawler.crawl(url.trim(), show.title, sid)
+            val c = withContext(Dispatchers.Default) { Crawler.crawl(url.trim(), show.title, sid) }
             if (c.source == "rss") {
                 replace(show.copy(source = "rss", feedUrl = c.feedUrl, status = "ready"))
                 refreshNow(sid)
@@ -333,7 +433,7 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         _shows.update { list -> if (list.any { it.sid == show.sid }) list else list.toMutableList().apply { add(index.coerceIn(0, size), show) } }
         saveShows()
         if (eps.isNotEmpty()) setEpisodes(show.sid, eps)
-        show.preset?.let { removed = removed - it; storage.write("removed.json", json.encodeToString(stringList, removed.toList())) }
+        show.preset?.let { removed = removed - it; saveRemoved() }
         return show
     }
 
@@ -344,16 +444,23 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
         _episodes.update { it - sid }
         saveShows()
         storage.delete("eps-$sid.json")
-        show.preset?.let { removed = removed + it; storage.write("removed.json", json.encodeToString(stringList, removed.toList())) }
+        marks.update { it - sid }
+        show.preset?.let { removed = removed + it; saveRemoved() }
     }
 
     // ---- captions and OPML ----
     fun loadCues(id: String): List<Cue>? = read("cap-$id.json") { json.decodeFromString(cueList, it) }?.takeIf { it.isNotEmpty() }
-    fun saveCues(id: String, cues: List<Cue>) = storage.write("cap-$id.json", json.encodeToString(cueList, cues))
+    fun saveCues(id: String, cues: List<Cue>) = storage.write("cap-$id.json") { json.encodeToString(cueList, cues) }
+
+    fun lineup(): Lineup = read("queue.json") { json.decodeFromString(Lineup.serializer(), it) } ?: Lineup()
+    fun saveLineup(l: Lineup) = storage.write("queue.json") { json.encodeToString(Lineup.serializer(), l) }
+
     /** Deletes the cached episode lists; each show downloads its list again the next time it's refreshed. */
     fun clearEpisodeCache(): Int {
         val names = storage.list("eps-")
         names.forEach { storage.delete(it) }
+        marks.value = emptyMap()                         // so the next refresh downloads each feed again
+        storage.delete("feeds.json")
         return names.size
     }
 
@@ -380,14 +487,34 @@ class Library(private val storage: Storage, private val scope: CoroutineScope) {
     }
 
     // ---- progress and settings ----
-    fun setProgress(id: String, seconds: Long, length: Long, done: Boolean = false) {
+    /** Remembers where the listener is. [keep] writes it to the disk too; while an episode plays that's done only now and then. */
+    fun setProgress(id: String, seconds: Long, length: Long, done: Boolean = false, keep: Boolean = true) {
         if (id.startsWith("radio:")) return          // a live station has no position to come back to
         _progress.update { it + (id to Progress(seconds, length, Clock.now(), done)) }
+        unsaved = true
+        if (keep) saveProgress()
+    }
+
+    /** Marks an episode as played, or as not started. Returns how it was, for undoing with [putProgress]. */
+    fun setPlayed(id: String, played: Boolean): Progress? {
+        val before = _progress.value[id]
+        if (played) setProgress(id, before?.t ?: 0L, before?.d ?: 0L, done = true) else putProgress(id, null)
+        return before
+    }
+
+    fun putProgress(id: String, p: Progress?) {
+        _progress.update { if (p == null) it - id else it + (id to p) }
+        unsaved = true
         saveProgress()
     }
 
     fun updateSettings(change: (Settings) -> Settings) {
+        val before = _settings.value
         _settings.update(change)
-        storage.write("settings.json", json.encodeToString(Settings.serializer(), _settings.value))
+        if (_settings.value != before) storage.write("settings.json") { json.encodeToString(Settings.serializer(), _settings.value) }
+    }
+
+    private companion object {
+        const val NOTES = 1000                       // characters of an episode's notes kept on the shelf
     }
 }

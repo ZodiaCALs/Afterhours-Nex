@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The setting sun from the Afterhours icon -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.140625" android:scaleY="0.140625" android:translateX="18" android:translateY="18">
+        <path android:pathData="M99.26,281A158.72,158.72 0 1,1 412.74,281ZM100.96,290A158.72,158.72 0 0,0 107.87,313L404.13,313A158.72,158.72 0 0,0 411.04,290ZM112.82,324.5A158.72,158.72 0 0,0 124.24,344.5L387.76,344.5A158.72,158.72 0 0,0 399.18,324.5ZM136.54,360.5A158.72,158.72 0 0,0 152.7,376.5L359.3,376.5A158.72,158.72 0 0,0 375.46,360.5ZM182.16,396.5A158.72,158.72 0 0,0 329.84,396.5Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="256" android:startY="97.28" android:endX="256" android:endY="414.72">
+                    <item android:offset="0" android:color="#FFC15E" />
+                    <item android:offset="0.6" android:color="#F16B7A" />
+                    <item android:offset="1" android:color="#B2408F" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

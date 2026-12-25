@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The same as in the shared theme (Theme.kt), for what Android draws before the app does -->
+    <color name="window">#FFFFFF</color>
+    <color name="brand">#C8326C</color>
+    <color name="shortcut">#F2F2F5</color>
+</resources>

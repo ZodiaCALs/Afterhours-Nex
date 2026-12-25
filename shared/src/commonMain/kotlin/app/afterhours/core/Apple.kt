@@ -1,9 +1,11 @@
 package app.afterhours.core
 
 import io.ktor.http.encodeURLParameter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -32,7 +34,7 @@ object Apple {
         val wait = intervalMs - (Clock.now() - last)
         if (wait > 0) delay(wait)
         try {
-            val list = parse(Net.fetch(base + path, 4 shl 20).text)
+            val list = withContext(Dispatchers.Default) { parse(Net.fetch(base + path, 4 shl 20).text) }
             cache[path] = list
             list
         } catch (e: FetchException) {

@@ -4,9 +4,9 @@
 
 *How many times do I have left to see you again in my life?*
 
-AfterhoursNex is a small, private podcast player for Windows, macOS, Linux and Android. It's built from one Kotlin codebase with Kotlin Multiplatform and Compose Multiplatform, so it's a real app on each system. It draws its own interface, needs no browser, and plays in the background.
+AfterhoursNex is a small, private podcast player for Android tablets and phones, Windows, macOS and Linux. It's built from one Kotlin codebase with Kotlin Multiplatform and Compose Multiplatform, so it's a real app on each system. It draws its own interface, needs no browser, and plays in the background.
 
-**Version 1.2.0.** See [RELEASE_NOTES.md](RELEASE_NOTES.md) for what's new.
+**Version 1.3.0.** See [RELEASE_NOTES.md](RELEASE_NOTES.md) for what's new.
 
 ## Download
 
@@ -14,12 +14,12 @@ Get the file for your system from the project's GitHub Releases page.
 
 | System | File | To install |
 | --- | --- | --- |
-| Windows 10 or 11 | `AfterhoursNex-1.2.0.exe` or `.msi` | Run it. It installs just for you; no administrator rights needed. |
-| macOS 13 or later (Apple silicon) | `AfterhoursNex-1.2.0.dmg` | Open it and drag AfterhoursNex to Applications. |
-| Ubuntu, Debian and similar | `afterhoursnex_1.2.0-1_amd64.deb` | `sudo apt install ./afterhoursnex_1.2.0-1_amd64.deb` |
-| Fedora, openSUSE and similar | `afterhoursnex-1.2.0-1.x86_64.rpm` | `sudo dnf install ./afterhoursnex-1.2.0-1.x86_64.rpm` |
-| Windows or Linux, without installing | `AfterhoursNex-1.2.0-Windows-portable.zip` or `AfterhoursNex-1.2.0-Linux-portable.tar.gz` | Unpack it anywhere and run AfterhoursNex inside. |
-| Android 8 or later | `AfterhoursNex-1.2.0-Android.apk` | Open it on the phone and allow installing from that source. |
+| Windows 10 or 11 | `AfterhoursNex-1.3.0.exe` or `.msi` | Run it. It installs just for you; no administrator rights needed. |
+| macOS 13 or later (Apple silicon) | `AfterhoursNex-1.3.0.dmg` | Open it and drag AfterhoursNex to Applications. |
+| Ubuntu, Debian and similar | `afterhoursnex_1.3.0-1_amd64.deb` | `sudo apt install ./afterhoursnex_1.3.0-1_amd64.deb` |
+| Fedora, openSUSE and similar | `afterhoursnex-1.3.0-1.x86_64.rpm` | `sudo dnf install ./afterhoursnex-1.3.0-1.x86_64.rpm` |
+| Windows or Linux, without installing | `AfterhoursNex-1.3.0-Windows-portable.zip` or `AfterhoursNex-1.3.0-Linux-portable.tar.gz` | Unpack it anywhere and run AfterhoursNex inside. |
+| Android tablets and phones, Android 8 or later | `AfterhoursNex-1.3.0-Android.apk` | Open it on the tablet or phone and allow installing from that source. |
 
 The desktop installers include their own Java runtime and FFmpeg, so there's nothing else to install. On Linux, JavaFX's audio playback also uses the system's FFmpeg libraries (`sudo apt install ffmpeg`).
 
@@ -46,6 +46,7 @@ The desktop installers include their own Java runtime and FFmpeg, so there's not
 - **In English, 简体中文 and 日本語.** Settings › Language follows the system by default. The interface, dates, durations and messages change language. Podcast titles and descriptions stay as their publishers wrote them.
 - **Use it on your phone from your computer.** With Settings › Use on your phone turned on, the desktop app gives a private link and a QR code. Opening it on a phone on the same Wi-Fi brings up the phone version of Afterhours, which can be added to the home screen. Feeds, search and websites go through the computer. The phone keeps its own shelf and progress, and auto captions aren’t available there yet.
 - **Background playback on Android,** with lock-screen, notification, headphone and car controls.
+- **Made for Android tablets,** with the manners of an iPad app. See [On Android tablets](#on-android-tablets).
 - **AfterhoursNex Web (`web/`):** the lightest way to run it, in a browser, with a helper that uses only Python's standard library and about 30 MB of memory. Run `python3 web/afterhoursnex-web.py`. Releases include it as `AfterhoursNex-<version>-Web.zip`.
 - **A light desktop player:** the bundled FFmpeg decodes, and Java's own sound output plays. JavaFX is used only if that FFmpeg can't open https addresses.
 - **Your own audio:** import MP3, AAC, Ogg, Opus, FLAC, WAV and other files; they gather in "On this device".
@@ -55,8 +56,47 @@ The desktop installers include their own Java runtime and FFmpeg, so there's not
 - **Topic search:** single episodes about any topic, as well as shows, and a preview of any show before you add it.
 - **Video podcasts as audio (desktop):** YouTube and Bilibili videos, channels and playlists, through yt-dlp if it's installed. yt-dlp isn't bundled, which keeps AfterhoursNex light: install it with `brew install yt-dlp`, `winget install yt-dlp` or `pip install yt-dlp`.
 - **Models in Settings:** download, use and delete speech recognition models. With Argos Translate installed (`pip install argostranslate`), the same goes for the translation language packs a local LibreTranslate server uses.
-- **The Afterhours design.** The same look as the Afterhours web app: a sidebar with your shows on wide windows, a tab bar and floating mini player on phones, episode rows with play pills, a floating player bar, and Now Playing over the blurred cover. Light and dark appearance.
+- **The Afterhours design.** The same look as the Afterhours web app: a sidebar with your shows on wide windows, episode rows with play pills, a floating player bar, and Now Playing over the blurred cover. Light and dark appearance.
 - **An opening animation.** The sunset icon rises, the name is written letter by letter, and the x of "Nex" is drawn in two pen strokes before the slogan appears. A tap skips it, and Settings can turn it off.
+
+## On Android tablets
+
+On a tablet AfterhoursNex is laid out and moves the way apps do on iPadOS. Phones get the same app, with tabs at the bottom.
+
+- **It fits the window.**
+  - **Wide:** a floating glass sidebar with your shows, beside the page. Hide it when you want the room.
+  - **Upright, or sharing the screen:** tabs along the top, and the sidebar slides over the page when you ask for it.
+  - **Narrow:** tabs at the bottom, as on a phone.
+- **Pages** slide over each other. Swipe from the left edge, or use Android's back gesture, and the page follows your finger. Big titles tuck into the bar as you scroll, and lists stretch at their ends. Pull a show down to look for new episodes.
+- **Hold something** and it lifts off the page with its menu beside it. In the sidebar, keep hold and drag to put your shows in order.
+- **Swipe an episode** right to line it up, or left to mark it as played.
+- **Now Playing** opens over the whole window. The cover sits beside the captions, the notes or what's up next; swipe down to put it away.
+- **Up Next** is yours to arrange: line up episodes from any show, drag them into order, or swipe them away. It's still there the next time you open the app.
+- **Settings** is a list with the chosen part beside it.
+- **Several windows.** Hold a show and choose **Open in a new window**, or use the app beside another one.
+- **Drag and drop.** Drop audio files, OPML files or links from another app onto the window.
+- **With Android itself.**
+  - **Links and files:** open or share podcast links, feeds, audio and OPML files with AfterhoursNex.
+  - **Hold the app's icon** for Search, Library, or to carry on listening.
+  - **After a restart,** play from the media controls carries on where you left off.
+  - **The icon** can take your wallpaper's colours, and the app can have a language of its own in Android's settings (Android 13 or later).
+
+**With a keyboard,** hold Ctrl (or ⌘) to see the shortcuts:
+
+| Keys | What they do |
+| --- | --- |
+| Ctrl 1, 2, 3, 4 | Listen Now, Discover, Library, Radio |
+| Ctrl F | Search |
+| Ctrl , | Settings |
+| Ctrl [ or Esc | Back |
+| Space | Play or pause |
+| Ctrl ← and Ctrl → | Back 15 seconds, forward 30 seconds |
+| Ctrl Shift → | Next episode |
+| Ctrl . and Ctrl Shift . | Faster, slower |
+| Ctrl P | Now Playing |
+| Ctrl S | Show or hide the sidebar |
+| Ctrl R | Check for new episodes |
+| Ctrl N | New window |
 
 ## Building it
 
@@ -105,8 +145,8 @@ The **AfterhoursNex** workflow (`.github/workflows/kmp.yml`) runs on every chang
 Each run's files appear under its **Artifacts**. To publish a release with everything attached, push a version tag:
 
 ```
-git tag nex-v1.2.0
-git push origin nex-v1.2.0
+git tag nex-v1.3.0
+git push origin nex-v1.3.0
 ```
 
 The release uses this folder's `RELEASE_NOTES.md` as its description and includes `SHA256SUMS.txt`.
@@ -153,7 +193,7 @@ Unsigned installers work, but macOS and Windows warn people before opening them.
 - **Windows:** sign the installers with a code-signing certificate and Microsoft's `signtool`:
 
   ```
-  signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f certificate.pfx /p PASSWORD AfterhoursNex-1.2.0.exe
+  signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f certificate.pfx /p PASSWORD AfterhoursNex-1.3.0.exe
   ```
 
   Do the same for the `.msi`. Even signed, a new certificate shows SmartScreen warnings until it builds up a reputation.
@@ -197,18 +237,18 @@ macOS requires the version to be three numbers with the first above 0, such as `
    - `./gradlew :shared:desktopTest` runs the core's tests.
    - `./gradlew :desktopApp:run` starts the app: play an episode, open Now Playing, try captions, speeds and the sleep timer, and switch languages and light or dark.
    - `./gradlew :desktopApp:packageDistributionForCurrentOS` makes your system's installer: install it and open the installed app once.
-   - With an Android phone connected, `./gradlew :androidApp:installDebug` puts the app on it.
+   - With an Android tablet or phone connected, `./gradlew :androidApp:installDebug` puts the app on it. Turn it, share the screen with another app, and try it with a keyboard.
 3. Commit and push. The workflow builds every package; check that the run is green, and try the files under its **Artifacts**.
 4. Tag the release, and push the tag:
    ```
-   git tag nex-v1.2.0
-   git push origin nex-v1.2.0
+   git tag nex-v1.3.0
+   git push origin nex-v1.3.0
    ```
    When every build passes, the workflow publishes the GitHub release with all the files and `SHA256SUMS.txt`.
 5. If a build fails after tagging, fix it, then move the tag to the fix and push it again:
    ```
-   git tag -d nex-v1.2.0 && git push --delete origin nex-v1.2.0
-   git tag nex-v1.2.0 && git push origin nex-v1.2.0
+   git tag -d nex-v1.3.0 && git push --delete origin nex-v1.3.0
+   git tag nex-v1.3.0 && git push origin nex-v1.3.0
    ```
 
 ## How it's put together
@@ -217,12 +257,12 @@ macOS requires the version to be three numbers with the first above 0, such as `
 | --- | --- |
 | `shared/src/commonMain/kotlin/app/afterhours/core` | The core, with no platform code: feeds, Apple's directory, the website fallback, the library and playback |
 | `shared/src/commonMain/kotlin/app/afterhours/ui` | The interface, in Compose: every screen, Now Playing and the opening animation |
-| `shared/src/commonTest` | Tests for the core |
-| `androidApp` | Android: the shared interface, and Media3 for background playback and system controls |
+| `shared/src/commonTest`, `shared/src/desktopTest` | Tests for the core |
+| `androidApp` | Android: the shared interface in one or more windows, Media3 for background playback and system controls, and what other apps send |
 | `desktopApp` | Windows, macOS and Linux: the shared interface in a native window, with JavaFX playing the audio, plus the installer settings and icons |
-| `shared/src/commonMain/composeResources` | The app icon and the Liberation Serif font used by the opening animation |
+| `shared/src/commonMain/composeResources` | The app icon, the Liberation Serif font used by the opening animation, and the Inter font used on tablets and phones |
 | `assets` | The animated banner (`afterhoursnex-intro.svg`), and the same as a GIF and a still PNG |
-| `licenses` | The font's license |
+| `licenses` | The fonts' licenses, and the other components |
 
 The project's versions are pinned in `gradle/libs.versions.toml`:
 
@@ -247,6 +287,7 @@ The project's versions are pinned in `gradle/libs.versions.toml`:
 - **Colours:** the app icon's sunset (gold `#FEBB5F`, coral `#F37377`, rose `#CC5286`, magenta `#B6448D`) on its indigo night sky.
 - **The banner:** `assets/afterhoursnex-intro.svg` animates by itself wherever it's shown, including at the top of this page. `afterhoursnex-intro.gif` is the same animation for places that don't play SVG, and `afterhoursnex-banner.png` is its last frame, sized for GitHub's social preview.
 - **The font's license:** Liberation Serif 2.1.5 is licensed under the SIL Open Font License 1.1 (see `licenses/LiberationSerif-OFL.txt`). The app bundles it unmodified, and the banner uses its letter shapes.
+- **Text on tablets and phones:** Inter 4.001, also under the SIL Open Font License 1.1 (see `licenses/Inter-OFL.txt`), with its Latin, Greek and Cyrillic letters only. Chinese and Japanese use the device's own font.
 
 ## Third-party software
 

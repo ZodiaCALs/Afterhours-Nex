@@ -1,5 +1,6 @@
 package app.afterhours.ui
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -10,10 +11,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -50,27 +57,73 @@ val LocalCompact = staticCompositionLocalOf { true }
 val LocalBottomSpace = staticCompositionLocalOf { 0.dp }
 /** How see-through the sidebar, player and tab bar are: 0 solid, 1 the most glass-like (Settings › Appearance). */
 val LocalGlass = staticCompositionLocalOf { 0.2f }
+/** True on tablets and phones, where the layouts and controls are the ones made for touch. */
+val LocalTouch = staticCompositionLocalOf { false }
+/** Room at the top of a page for the bar that floats over it, and at its left for the sidebar (touch layouts). */
+val LocalTopSpace = staticCompositionLocalOf { 0.dp }
+val LocalSideSpace = staticCompositionLocalOf { 0.dp }
 
 val look: Look @Composable @ReadOnlyComposable get() = LocalLook.current
 val gutter: Dp @Composable @ReadOnlyComposable get() = LocalGutter.current
 
-/** The web app's type sizes. */
+/** A set of text styles. These are the web app's sizes; [forTouch] has the ones for tablets and phones. */
+@Immutable
+data class TypeSet(
+    val pageTitle: TextStyle = TextStyle(fontSize = 34.sp, lineHeight = 37.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.022).em),
+    val pageSub: TextStyle = TextStyle(fontSize = 17.sp, lineHeight = 23.sp),
+    val sectionTitle: TextStyle = TextStyle(fontSize = 21.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.015).em),
+    val sectionSub: TextStyle = TextStyle(fontSize = 14.sp, lineHeight = 19.sp),
+    val epTitle: TextStyle = TextStyle(fontSize = 16.5.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold),
+    val epDesc: TextStyle = TextStyle(fontSize = 14.sp, lineHeight = 21.sp),
+    val meta: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold),
+    val pill: TextStyle = TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold),
+    val body: TextStyle = TextStyle(fontSize = 15.sp, lineHeight = 21.sp),
+    val cardTitle: TextStyle = TextStyle(fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold),
+    val cardSub: TextStyle = TextStyle(fontSize = 13.sp, lineHeight = 17.sp),
+    val nav: TextStyle = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
+    val navHead: TextStyle = TextStyle(fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold),
+    val brand: TextStyle = TextStyle(fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.015).em),
+    val tab: TextStyle = TextStyle(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold),
+    val headline: TextStyle = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
+) {
+    companion object {
+        private fun style(size: Float, line: Float, weight: FontWeight, tracking: Float, family: FontFamily?) =
+            TextStyle(fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = tracking.em, fontFamily = family)
+
+        /** iPadOS's text styles (Large Title, Title 2, Headline, Body, Subhead, Footnote, Caption), set in [family]. */
+        fun forTouch(family: FontFamily?) = TypeSet(
+            pageTitle = style(34f, 41f, FontWeight.Bold, -0.022f, family), pageSub = style(17f, 22f, FontWeight.Normal, -0.012f, family),
+            sectionTitle = style(22f, 28f, FontWeight.Bold, -0.019f, family), sectionSub = style(15f, 20f, FontWeight.Normal, -0.009f, family),
+            epTitle = style(17f, 22f, FontWeight.SemiBold, -0.013f, family), epDesc = style(15f, 20f, FontWeight.Normal, -0.009f, family),
+            meta = style(12.5f, 16f, FontWeight.SemiBold, 0f, family), pill = style(15f, 20f, FontWeight.SemiBold, -0.009f, family),
+            body = style(17f, 22f, FontWeight.Normal, -0.013f, family), cardTitle = style(15f, 20f, FontWeight.SemiBold, -0.009f, family),
+            cardSub = style(13f, 18f, FontWeight.Normal, -0.003f, family), nav = style(17f, 22f, FontWeight.Medium, -0.013f, family),
+            navHead = style(15f, 20f, FontWeight.SemiBold, -0.009f, family), brand = style(20f, 25f, FontWeight.Bold, -0.017f, family),
+            tab = style(10.5f, 13f, FontWeight.SemiBold, 0.005f, family), headline = style(17f, 22f, FontWeight.SemiBold, -0.013f, family))
+    }
+}
+
+/** The text styles in use. */
 object Type {
-    val pageTitle = TextStyle(fontSize = 34.sp, lineHeight = 37.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.022).em)
-    val pageSub = TextStyle(fontSize = 17.sp, lineHeight = 23.sp)
-    val sectionTitle = TextStyle(fontSize = 21.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.015).em)
-    val sectionSub = TextStyle(fontSize = 14.sp, lineHeight = 19.sp)
-    val epTitle = TextStyle(fontSize = 16.5.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold)
-    val epDesc = TextStyle(fontSize = 14.sp, lineHeight = 21.sp)
-    val meta = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
-    val pill = TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
-    val body = TextStyle(fontSize = 15.sp, lineHeight = 21.sp)
-    val cardTitle = TextStyle(fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
-    val cardSub = TextStyle(fontSize = 13.sp, lineHeight = 17.sp)
-    val nav = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
-    val navHead = TextStyle(fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold)
-    val brand = TextStyle(fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.015).em)
-    val tab = TextStyle(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold)
+    /** Replaced once, as the app starts, on tablets and phones. */
+    var set by mutableStateOf(TypeSet())
+    val pageTitle get() = set.pageTitle
+    val pageSub get() = set.pageSub
+    val sectionTitle get() = set.sectionTitle
+    val sectionSub get() = set.sectionSub
+    val epTitle get() = set.epTitle
+    val epDesc get() = set.epDesc
+    val meta get() = set.meta
+    val pill get() = set.pill
+    val body get() = set.body
+    val cardTitle get() = set.cardTitle
+    val cardSub get() = set.cardSub
+    val nav get() = set.nav
+    val navHead get() = set.navHead
+    val brand get() = set.brand
+    val tab get() = set.tab
+    /** A bar's or a sheet's title. */
+    val headline get() = set.headline
 }
 
 private fun scheme(l: Look) = if (l.dark) darkColorScheme(
@@ -85,23 +138,25 @@ private fun scheme(l: Look) = if (l.dark) darkColorScheme(
     surfaceContainer = l.pop, surfaceContainerHigh = l.pop, surfaceContainerHighest = l.pop, surfaceContainerLow = l.bg2,
 )
 
-private val Typo = Typography(
-    headlineMedium = Type.pageTitle, titleLarge = Type.sectionTitle, titleMedium = Type.epTitle, titleSmall = Type.cardTitle,
-    bodyLarge = Type.body, bodyMedium = Type.epDesc, bodySmall = Type.cardSub, labelLarge = Type.pill, labelMedium = Type.meta,
+private fun typography(t: TypeSet) = Typography(
+    headlineMedium = t.pageTitle, titleLarge = t.sectionTitle, titleMedium = t.epTitle, titleSmall = t.cardTitle,
+    bodyLarge = t.body, bodyMedium = t.epDesc, bodySmall = t.cardSub, labelLarge = t.pill, labelMedium = t.meta,
 )
 
 @Composable
 fun AfterhoursTheme(theme: String, content: @Composable () -> Unit) {
     val dark = when (theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
-    LookProvider(if (dark) DarkLook else LightLook, content)
+    CompositionLocalProvider(LocalArtText provides rememberTextMeasurer(cacheSize = 64)) { LookProvider(if (dark) DarkLook else LightLook, content) }
 }
 
 /** Applies a set of colours to everything inside, Material components included. */
 @Composable
 fun LookProvider(l: Look, content: @Composable () -> Unit) {
+    val set = Type.set
     CompositionLocalProvider(LocalLook provides l) {
-        MaterialTheme(colorScheme = scheme(l), typography = Typo) {
-            CompositionLocalProvider(LocalContentColor provides l.text, content = content)
+        MaterialTheme(colorScheme = remember(l) { scheme(l) }, typography = remember(set) { typography(set) }) {
+            val indication = if (LocalTouch.current) Highlight else LocalIndication.current
+            CompositionLocalProvider(LocalContentColor provides l.text, LocalIndication provides indication, content = content)
         }
     }
 }

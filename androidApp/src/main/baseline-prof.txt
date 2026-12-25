@@ -1,0 +1,8 @@
+# Compiled ahead of time when the app is installed, so it opens and scrolls smoothly from the first time on. Compose, Coil and
+# the AndroidX libraries bring lists of their own; this one is the app itself, and what reads its shelf.
+HSPLapp/afterhours/**->**(**)**
+Lapp/afterhours/**;
+HSPLkotlinx/serialization/**->**(**)**
+Lkotlinx/serialization/**;
+HSPLkotlinx/coroutines/**->**(**)**
+Lkotlinx/coroutines/**;

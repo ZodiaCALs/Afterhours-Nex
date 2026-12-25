@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -29,34 +28,41 @@ internal val TRANSLATE_TO = listOf("auto" to "Interface language", "en" to "Engl
 @Composable
 fun TranslateSettings(app: AppState) {
     val s by app.library.settings.collectAsState()
-    SectionTitle(tr("Caption translation"), null)
-    SwitchRow(tr("Translate captions"), tr("Shows each caption line in your language too. The lines are sent to MyMemory, a free translation service; nothing else leaves your device."),
-        s.translate) { on -> app.library.updateSettings { it.copy(translate = on) } }
+    val touch = LocalTouch.current
+    val services = listOf("mymemory" to "MyMemory", "libre" to "LibreTranslate")
+    val setService = { v: String -> app.library.updateSettings { it.copy(translator = v) } }
+    Heading(tr("Caption translation"))
+    Group {
+        SwitchRow(tr("Translate captions"), tr("Shows each caption line in your language too. The lines are sent to MyMemory, a free translation service; nothing else leaves your device."),
+            s.translate) { on -> app.library.updateSettings { it.copy(translate = on) } }
+        if (touch && s.translate) {
+            ChoiceRow(tr("Translate into"), null, TRANSLATE_TO.map { it.first to languageName(it.first) }, s.translateTo) { v -> app.library.updateSettings { it.copy(translateTo = v) } }
+            ChoiceRow(tr("Translation service"), null, services, s.translator, setService)
+        }
+    }
     TranslationManager(app)
     if (!s.translate) return
-    Text(tr("Translate into"), style = Type.cardSub, color = look.text2, modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 6.dp))
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(TRANSLATE_TO) { (code, label) -> Chip(if (code == "auto") tr(label) else label, s.translateTo == code) { app.library.updateSettings { it.copy(translateTo = code) } } }
-    }
-    if (s.pro) {
+    if (!touch) {
+        Text(tr("Translate into"), style = Type.cardSub, color = look.text2, modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 6.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(TRANSLATE_TO) { (code, _) -> Chip(languageName(code), s.translateTo == code) { app.library.updateSettings { it.copy(translateTo = code) } } }
+        }
+        if (!s.pro) return
         Text(tr("Translation service"), style = Type.cardSub, color = look.text2, modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 6.dp))
-        Box(Modifier.padding(horizontal = 16.dp)) {
-            Choice(listOf("mymemory" to "MyMemory", "libre" to "LibreTranslate"), s.translator) { v -> app.library.updateSettings { it.copy(translator = v) } }
-        }
-        if (s.translator == "libre") {
-            var url by remember { mutableStateOf(s.libreUrl) }
-            var key by remember { mutableStateOf(s.libreKey) }
-            SearchBox(url, { v -> url = v; app.library.updateSettings { it.copy(libreUrl = v.trim()) } }, tr("Server address, such as https://translate.example.com"),
-                onSubmit = {}, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp), icon = WebIcons.Link, height = 36.dp)
-            SearchBox(key, { v -> key = v; app.library.updateSettings { it.copy(libreKey = v.trim()) } }, tr("API key, if the server needs one"),
-                onSubmit = {}, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), icon = null, height = 36.dp)
-            Text(tr("LibreTranslate is open source. With your own server, caption lines go nowhere else."), style = Type.cardSub, color = look.text2,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-        }
+        Box(Modifier.padding(horizontal = 16.dp)) { Choice(services, s.translator, setService) }
+    }
+    if (s.translator == "libre") {
+        var url by remember { mutableStateOf(s.libreUrl) }
+        var key by remember { mutableStateOf(s.libreKey) }
+        SearchBox(url, { v -> url = v; app.library.updateSettings { it.copy(libreUrl = v.trim()) } }, tr("Server address, such as https://translate.example.com"),
+            onSubmit = {}, modifier = Modifier.fillMaxWidth().padding(start = gutter, end = gutter, top = 10.dp), icon = WebIcons.Link, height = 36.dp, link = true)
+        SearchBox(key, { v -> key = v; app.library.updateSettings { it.copy(libreKey = v.trim()) } }, tr("API key, if the server needs one"),
+            onSubmit = {}, modifier = Modifier.fillMaxWidth().padding(start = gutter, end = gutter, top = 8.dp), icon = null, height = 36.dp, link = true)
+        Note(tr("LibreTranslate is open source. With your own server, caption lines go nowhere else."))
     }
 }
 
-/** Settings › Storage: the cache and Clean cache, and in Pro mode each part with its size. */
+/** Settings › Storage: the cache and Clean cache, and each part with its size (on the desktop, in Pro mode). */
 @Composable
 fun StorageSettings(app: AppState) {
     val s by app.library.settings.collectAsState()
@@ -77,20 +83,22 @@ fun StorageSettings(app: AppState) {
     }
     val list = items.orEmpty()
     val everyday = list.filter { it.everyday }
-    SectionTitle(tr("Storage"), null)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(tr("Cache"), style = Type.body.copy(fontWeight = FontWeight.SemiBold), color = look.text)
-            Text(if (items == null) tr("Measuring…") else tr("${fmtBytes(everyday.sumOf { it.bytes })} of cover art, episode lists and other files that are downloaded again when needed."),
-                style = Type.cardSub, color = look.text2, modifier = Modifier.padding(top = 2.dp))
+    val touch = LocalTouch.current
+    Heading(tr("Storage"))
+    Group {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (touch) 14.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(tr("Cache"), style = Type.body.copy(fontWeight = FontWeight.SemiBold), color = look.text)
+                Text(if (items == null) tr("Measuring…") else tr("${fmtBytes(everyday.sumOf { it.bytes })} of cover art, episode lists and other files that are downloaded again when needed."),
+                    style = Type.cardSub, color = look.text2, modifier = Modifier.padding(top = 2.dp))
+            }
+            Pill(tr(if (busy) "Cleaning…" else "Clean cache"), WebIcons.Trash, filled = false, onClick = { clean(everyday.map { it.id }, tr("Cache cleaned.")) })
         }
-        Pill(tr(if (busy) "Cleaning…" else "Clean cache"), WebIcons.Trash, filled = false, onClick = { clean(everyday.map { it.id }, tr("Cache cleaned.")) })
     }
-    if (s.pro && list.isNotEmpty()) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(14.dp)).background(look.bg2)) {
-            list.forEachIndexed { i, item ->
-                if (i > 0) Separator(Modifier.padding(start = 16.dp))
-                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 11.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+    if ((s.pro || touch) && list.isNotEmpty()) {
+        Group(card = true) {
+            list.forEach { item ->
+                Row(Modifier.fillMaxWidth().padding(start = if (touch) 18.dp else 16.dp, end = if (touch) 14.dp else 8.dp, top = 11.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(tr(item.label), style = Type.body.copy(fontWeight = FontWeight.SemiBold), color = look.text)
@@ -99,21 +107,15 @@ fun StorageSettings(app: AppState) {
                         }
                         Text(tr(item.note), style = Type.cardSub, color = look.text2, modifier = Modifier.padding(top = 2.dp))
                     }
-                    TextButton(enabled = !busy && item.bytes > 0, onClick = { if (item.everyday) clean(listOf(item.id), tr("${tr(item.label)} cleaned.")) else confirm = item }) {
-                        Text(tr("Clean"))
-                    }
+                    RowButton(tr("Clean"), enabled = !busy && item.bytes > 0) { if (item.everyday) clean(listOf(item.id), tr("${tr(item.label)} cleaned.")) else confirm = item }
                 }
             }
         }
-        Text(tr("Saved captions and speech models aren’t part of Clean cache, because they take a while to make or download again."),
-            style = Type.cardSub, color = look.text2, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        Note(tr("Saved captions and speech models aren’t part of Clean cache, because they take a while to make or download again."))
     }
     confirm?.let { item ->
-        AlertDialog(onDismissRequest = { confirm = null },
-            title = { Text(tr("Clean ${tr(item.label)}?")) },
-            text = { Text(tr(item.note)) },
-            confirmButton = { TextButton(onClick = { confirm = null; clean(listOf(item.id), tr("${tr(item.label)} cleaned.")) }) { Text(tr("Clean")) } },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text(tr("Cancel")) } })
+        Question(app, tr("Clean ${tr(item.label)}?"), tr("Clean"), onDismiss = { confirm = null },
+            onConfirm = { confirm = null; clean(listOf(item.id), tr("${tr(item.label)} cleaned.")) }) { Text(tr(item.note), style = Type.epDesc, color = look.text2) }
     }
 }
 
@@ -217,32 +219,33 @@ fun ModelSettings(app: AppState) {
 fun UpdateSettings(app: AppState) {
     val s by app.library.settings.collectAsState()
     val update by app.update.collectAsState()
-    SectionTitle(tr("Updates"), null)
-    SwitchRow(tr("Check for updates"), tr("Once a day, AfterhoursNex looks for a new release on GitHub. Nothing else is sent."), s.checkUpdates) { on ->
-        app.library.updateSettings { it.copy(checkUpdates = on) }
+    Heading(tr("Updates"))
+    Group {
+        SwitchRow(tr("Check for updates"), tr("Once a day, AfterhoursNex looks for a new release on GitHub. Nothing else is sent."), s.checkUpdates) { on ->
+            app.library.updateSettings { it.copy(checkUpdates = on) }
+        }
     }
     if (AppInfo.REPO.isBlank() || s.pro) {
         var repo by remember { mutableStateOf(s.updateRepo.ifBlank { AppInfo.REPO }) }
         SearchBox(repo, { v -> repo = v; app.library.updateSettings { it.copy(updateRepo = v.trim()) } }, tr("GitHub repository, such as owner/Afterhours-Nex"),
-            onSubmit = { app.checkUpdates(force = true) }, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), icon = WebIcons.Link, height = 36.dp)
+            onSubmit = { app.checkUpdates(force = true) }, modifier = Modifier.fillMaxWidth().padding(start = gutter, end = gutter, top = 8.dp), icon = WebIcons.Link, height = 36.dp, link = true)
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Pill(tr("Check now"), WebIcons.Refresh, filled = false, onClick = { app.checkUpdates(force = true) })
         val note = update?.let { tr("AfterhoursNex ${it.version} is available") } ?: tr(app.updateNote)
         if (note.isNotBlank()) Text(note, style = Type.cardSub, color = if (update != null) look.accent else look.text2, modifier = Modifier.padding(start = 12.dp))
     }
     update?.let { r ->
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(horizontal = gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill(tr("Download"), WebIcons.Export, filled = true, onClick = { app.platform.openUrl(r.download) })
             Pill(tr("What’s new"), null, filled = false, onClick = { app.platform.openUrl(r.page) })
         }
     }
 }
 
-/** Settings › Your computer (on a phone): borrow the computer's auto captions and video podcasts over Wi-Fi. */
+/** Settings › Your computer (on tablets and phones): borrow the computer's auto captions and video podcasts over Wi-Fi. */
 @Composable
 fun CompanionSettings(app: AppState) {
-    if (app.platform.name != "Android") return
     val s by app.library.settings.collectAsState()
     val scope = rememberCoroutineScope()
     var link by remember { mutableStateOf(s.companion) }
@@ -264,18 +267,19 @@ fun CompanionSettings(app: AppState) {
             }
         }
     }
-    SectionTitle(tr("Your computer"), tr("Auto captions and video podcasts, made on your computer and played here."))
-    Text(tr("On your computer, open AfterhoursNex › Settings › Use on your phone, turn on phone access, and paste its link here."),
-        style = Type.cardSub, color = look.text2, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+    Heading(tr("Your computer"), tr("Auto captions and video podcasts, made on your computer and played here."))
+    Note(tr("On your computer, open AfterhoursNex › Settings › Use on your phone, turn on phone access, and paste its link here."))
     SearchBox(link, { link = it }, tr("Phone link, such as http://192.168.1.5:8765/?key=…"), onSubmit = { connect() },
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), icon = WebIcons.Link, height = 36.dp)
-    Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        modifier = Modifier.fillMaxWidth().padding(start = gutter, end = gutter, top = 10.dp), icon = WebIcons.Link, height = 36.dp, link = true)
+    Row(Modifier.padding(horizontal = gutter, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Pill(tr("Connect"), WebIcons.Check, filled = false, onClick = { connect() })
         if (s.companion.isNotBlank()) Pill(tr("Disconnect"), null, filled = false, onClick = {
             app.library.updateSettings { it.copy(companion = "") }; link = ""; state = ""
         })
     }
-    if (state.isNotBlank()) Text(state, style = Type.cardSub, color = look.text2, modifier = Modifier.padding(horizontal = 16.dp))
+    if (state.isNotBlank()) Note(state)
+    GroupLabel(tr("Video podcasts"))
+    VideoTools(app, Modifier.padding(horizontal = gutter + 18.dp, vertical = 4.dp))
 }
 
 /** The language's own name, for a code such as "ja". */
@@ -289,7 +293,8 @@ private fun TranslationManager(app: AppState) {
     val scope = rememberCoroutineScope()
     var sample by remember { mutableStateOf("") }
     val target = if (s.translateTo == "auto") I18n.lang else s.translateTo
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val touch = LocalTouch.current
+    Row(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Pill(tr("Try it"), WebIcons.Globe, filled = false, onClick = {
             sample = tr("Translating…")
             scope.launch { sample = app.translator.sample("Good evening, and welcome to the show.", if (target.startsWith("en")) "ja" else target, s) ?: tr("The translation service didn’t answer.") }
@@ -298,19 +303,18 @@ private fun TranslationManager(app: AppState) {
     }
     val counts = remember(version) { app.translator.counts().filterValues { it > 0 } }
     if (counts.isEmpty()) return
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).glass(RoundedCornerShape(14.dp))) {
-        counts.entries.forEachIndexed { i, (lang, n) ->
-            if (i > 0) Separator(Modifier.padding(start = 16.dp))
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Group(card = true) {
+        counts.forEach { (lang, n) ->
+            Row(Modifier.fillMaxWidth().padding(start = if (touch) 18.dp else 16.dp, end = if (touch) 14.dp else 8.dp, top = if (touch) 9.dp else 4.dp, bottom = if (touch) 9.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(languageName(lang), style = Type.body, color = look.text, modifier = Modifier.weight(1f))
-                Text(tr("$n lines"), style = Type.cardSub, color = look.text2)
-                TextButton(onClick = { app.translator.clear(lang) }) { Text(tr("Clear")) }
+                Text(tr("$n lines"), style = Type.cardSub, color = look.text2, modifier = Modifier.padding(end = if (touch) 6.dp else 0.dp))
+                RowButton(tr("Clear")) { app.translator.clear(lang) }
             }
         }
     }
 }
 
-/** The video tool: ready (update, remove), or one click to add it. On a phone, videos come from the paired computer. */
+/** The video tool: ready (update, remove), or one click to add it. On tablets and phones, videos come from the paired computer. */
 @Composable
 fun VideoTools(app: AppState, modifier: Modifier = Modifier) {
     val bridge = Video.bridge

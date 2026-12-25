@@ -24,25 +24,101 @@ fun decodeEntities(s: String): String = if ('&' !in s) s else ENTITY.replace(s) 
     }
 }
 
-private val BLOCKS = Regex("(?is)<(script|style)\\b.*?</\\1>")
-private val BREAKS = Regex("(?i)<br\\s*/?>|</(p|div|li|h[1-6]|blockquote)>")
 private val TAGS = Regex("<[^>]+>")
+private val CDATA = Regex("(?s)<!\\[CDATA\\[(.*?)]]>")
+private val SPACES = Regex("\\s+")
+private val BLOCK_ENDS = setOf("p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote")
 
-/** Plain text from a bit of HTML, keeping paragraph breaks. */
-fun stripHtml(html: String): String {
+/**
+ * Plain text from a bit of HTML, keeping paragraph breaks. It reads the markup once, and stops when it has [limit] characters,
+ * so an episode's notes cost the same however long they are.
+ */
+fun stripHtml(html: String, limit: Int = Int.MAX_VALUE): String {
     if (html.isBlank()) return ""
-    val text = decodeEntities(html.replace(BLOCKS, " ").replace(BREAKS, "\n").replace(TAGS, " "))
-    return text.lines().map { it.replace(Regex("[ \\t\\u00a0]+"), " ").trim() }
-        .joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim()
+    val out = StringBuilder(minOf(html.length, limit, 2048))
+    var breaks = 0                                    // line breaks waiting for the next word
+    var space = false                                 // and a space
+    fun newLine() {
+        while (out.isNotEmpty() && out.last() != '\n' && out.last().isWhitespace()) out.deleteAt(out.lastIndex)
+        breaks++; space = false
+    }
+    fun put(c: Char) {
+        when {
+            c == '\n' || c == '\r' -> newLine()
+            c == ' ' || c == '\t' || c == '\u00a0' -> space = true
+            else -> {
+                val lineStart = out.isEmpty() || breaks > 0
+                if (lineStart && c.isWhitespace()) return
+                if (out.isNotEmpty() && breaks > 0) repeat(minOf(breaks, 2)) { out.append('\n') } else if (space && out.isNotEmpty()) out.append(' ')
+                breaks = 0; space = false
+                out.append(c)
+            }
+        }
+    }
+    var i = 0
+    val n = html.length
+    var end = -2                                      // the next '>', looked for once: broken markup mustn't make this slow
+    val unclosed = HashSet<String>()                  // likewise scripts and styles that never close
+    while (i < n && out.length < limit) {
+        val c = html[i]
+        when (c) {
+            '<' -> {
+                if (end != -1 && end <= i) end = html.indexOf('>', i + 1)
+                val closing = i + 1 < n && html[i + 1] == '/'
+                val from = if (closing) i + 2 else i + 1
+                var e = from
+                while (e < end && (html[e].isLetterOrDigit() || html[e] == ':' || html[e] == '-')) e++
+                // a tag's name starts with a letter and stops at a space, a slash or the end of the tag; otherwise it's only a "<" in the text
+                val named = e > from && html[from].isLetter() && (e == end || html[e].isWhitespace() || html[e] == '/')
+                if (html.startsWith("<!--", i)) {
+                    val close = html.indexOf("-->", i + 4)
+                    i = if (close < 0) n else close + 3
+                } else if (end < 0 || !named && !(closing && end == from) && html[i + 1] != '!' && html[i + 1] != '?') { put(c); i++ }
+                else {
+                    val name = html.substring(from, e).lowercase()
+                    var next = end + 1
+                    if (closing) { if (e == end && name in BLOCK_ENDS) newLine() else space = true }
+                    else if (name == "br" && (e until end).all { html[it].isWhitespace() || html[it] == '/' }) newLine()
+                    else {
+                        space = true
+                        if ((name == "script" || name == "style") && name !in unclosed) {
+                            val close = html.indexOf("</$name>", i, ignoreCase = true)
+                            if (close >= 0) next = close + name.length + 3 else unclosed.add(name)
+                        }
+                    }
+                    i = next
+                }
+            }
+            '&' -> {
+                var semi = i + 1
+                while (semi < n && semi <= i + 11 && (html[semi].isLetterOrDigit() || html[semi] == '#')) semi++
+                val known = if (semi < n && html[semi] == ';') decodeEntities(html.substring(i, semi + 1)).takeIf { it.length < semi + 1 - i } else null
+                if (known != null) { known.forEach { put(it) }; i = semi + 1 } else { put(c); i++ }
+            }
+            '\r' -> { newLine(); i += if (i + 1 < n && html[i + 1] == '\n') 2 else 1 }
+            else -> { put(c); i++ }
+        }
+    }
+    if (out.length > limit) out.setLength(limit)
+    if (out.isNotEmpty() && out.last().isHighSurrogate()) out.deleteAt(out.lastIndex)      // never half an emoji
+    return out.toString().trimEnd()
 }
 
+/** The beginning of some notes, without their line breaks: for lists. */
+fun blurb(notes: String): String = notes.take(400).replace(SPACES, " ")
+
 /** One line of plain text: for titles and names. */
-fun clean(s: String?): String = if (s.isNullOrBlank()) "" else decodeEntities(s.replace(Regex("(?s)<!\\[CDATA\\[(.*?)]]>"), "$1").replace(TAGS, " ")).replace(Regex("\\s+"), " ").trim()
+fun clean(s: String?): String {
+    if (s.isNullOrBlank()) return ""
+    val plain = if ('<' in s) s.replace(CDATA, "$1").replace(TAGS, " ") else s
+    return decodeEntities(plain).replace(SPACES, " ").trim()
+}
 
 private fun isCjk(c: Char) = c in '\u3040'..'\u30ff' || c in '\u3400'..'\u9fff' || c in '\uac00'..'\ud7af' || c in '\uf900'..'\ufaff'
 private fun squash(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 private val STOP = setOf("the", "and", "with", "from", "podcast", "podcasts", "show", "radio", "official", "episodes", "episode", "home", "feed", "rss")
-private fun words(s: String) = s.lowercase().split(Regex("[^\\p{L}\\p{Nd}]+")).filter { it.length >= 3 && it !in STOP }.toSet()
+private val NOT_WORDS = Regex("[^\\p{L}\\p{Nd}]+")
+private fun words(s: String) = s.lowercase().split(NOT_WORDS).filter { it.length >= 3 && it !in STOP }.toSet()
 
 /** Whether two titles are about the same show: shared words, one inside the other, or shared CJK pairs. */
 fun related(a: String, b: String): Boolean {
@@ -80,10 +156,12 @@ fun parseDate(s: String?): Long {
     return 0
 }
 
+private val OFFSET = Regex("([+-])(\\d{2}):?(\\d{2})")
+
 private fun zone(z: String): Int {
     if (z.isEmpty()) return 0
     ZONES[z.uppercase()]?.let { return it }
-    val m = Regex("([+-])(\\d{2}):?(\\d{2})").matchEntire(z) ?: return 0
+    val m = OFFSET.matchEntire(z) ?: return 0
     val minutes = m.groupValues[2].toInt() * 60 + m.groupValues[3].toInt()
     return if (m.groupValues[1] == "-") -minutes else minutes
 }
@@ -164,12 +242,16 @@ private fun civil(days: Long): Triple<Int, Int, Int> {
     return Triple(y, m, d)
 }
 
+private val SCHEME = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
+private val PAGE = Regex("^(https?:)//([^/?#]*)([^?#]*)")
+private val HOST = Regex("^https?://([^/?#:]+)")
+
 /** Resolve a link against the page it's on. */
 fun resolveUrl(base: String, href: String): String {
     val h = href.trim()
     if (h.isEmpty()) return base
-    if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(h)) return h
-    val m = Regex("^(https?:)//([^/?#]*)([^?#]*)").find(base) ?: return h
+    if (h.startsWith("http://") || h.startsWith("https://") || SCHEME.containsMatchIn(h)) return h
+    val m = PAGE.find(base) ?: return h
     val (scheme, host, path) = m.destructured
     return when {
         h.startsWith("//") -> scheme + h
@@ -195,4 +277,4 @@ private fun normalizePath(p: String): String {
     return (if (joined.startsWith("/")) joined else "/$joined") + p.substring(cut)
 }
 
-fun hostOf(url: String): String = Regex("^https?://([^/?#:]+)").find(url)?.groupValues?.get(1)?.lowercase()?.removePrefix("www.") ?: ""
+fun hostOf(url: String): String = HOST.find(url)?.groupValues?.get(1)?.lowercase()?.removePrefix("www.") ?: ""

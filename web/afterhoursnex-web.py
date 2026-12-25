@@ -68,7 +68,7 @@ from pathlib import Path
 
 APP_NAME = "Afterhours"
 APP_ID = "afterhours"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 DEFAULT_PORT = 8790          # beside the desktop app, which uses 8765 to 8775
 MAX_BYTES = 25 * 1024 * 1024
 MAX_AUDIO = 1536 * 1024 * 1024

@@ -2,9 +2,7 @@ package app.afterhours.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
@@ -20,20 +18,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import app.afterhours.core.*
-
-/** Settings › Language. */
-@Composable
-fun LanguageSettings(app: AppState) {
-    val s by app.library.settings.collectAsState()
-    SectionTitle(tr("Language"), null)
-    Text(tr("Podcast titles and descriptions stay as their publishers wrote them."), style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
-    Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).horizontalScroll(rememberScrollState())) {
-        Choice(listOf("system" to tr("System"), "en" to "English", "zh-Hans" to "简体中文", "ja" to "日本語"), s.language) { v ->
-            app.library.updateSettings { it.copy(language = v) }
-        }
-    }
-}
 
 /** Settings › Use on your phone (desktop only). */
 @Composable
