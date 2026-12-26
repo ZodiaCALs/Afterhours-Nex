@@ -6,24 +6,28 @@
 
 AfterhoursNex is a small, private podcast player for Android tablets and phones, Windows, macOS and Linux. It's built from one Kotlin codebase with Kotlin Multiplatform and Compose Multiplatform, so it's a real app on each system. It draws its own interface, needs no browser, and plays in the background.
 
-**Version 1.3.0.** See [RELEASE_NOTES.md](RELEASE_NOTES.md) for what's new.
+**Version 1.3.0** is made for Android tablets: it's laid out afresh for them, and moves the way apps do on iPadOS. See [RELEASE_NOTES.md](RELEASE_NOTES.md) for everything that's new.
+
+![Listen Now on an Android tablet: the sidebar with your shows, beside what you're partway through and the latest episodes](assets/tablet-listen-now.jpg)
 
 ## Download
 
-Get the file for your system from the project's GitHub Releases page.
+Get the file for your system from the [Releases page](https://github.com/ZodiaCALs/Afterhours-Nex/releases/latest).
 
 | System | File | To install |
 | --- | --- | --- |
+| Android tablets and phones, Android 8 or later | `AfterhoursNex-1.3.0-Android.apk` | Open it on the tablet or phone and allow installing from that source. |
 | Windows 10 or 11 | `AfterhoursNex-1.3.0.exe` or `.msi` | Run it. It installs just for you; no administrator rights needed. |
 | macOS 13 or later (Apple silicon) | `AfterhoursNex-1.3.0.dmg` | Open it and drag AfterhoursNex to Applications. |
 | Ubuntu, Debian and similar | `afterhoursnex_1.3.0-1_amd64.deb` | `sudo apt install ./afterhoursnex_1.3.0-1_amd64.deb` |
 | Fedora, openSUSE and similar | `afterhoursnex-1.3.0-1.x86_64.rpm` | `sudo dnf install ./afterhoursnex-1.3.0-1.x86_64.rpm` |
 | Windows or Linux, without installing | `AfterhoursNex-1.3.0-Windows-portable.zip` or `AfterhoursNex-1.3.0-Linux-portable.tar.gz` | Unpack it anywhere and run AfterhoursNex inside. |
-| Android tablets and phones, Android 8 or later | `AfterhoursNex-1.3.0-Android.apk` | Open it on the tablet or phone and allow installing from that source. |
+| Any computer with Python 3.9 or later, in a browser | `AfterhoursNex-1.3.0-Web.zip` | Unpack it and run `python3 afterhoursnex-web.py`. |
 
-The desktop installers include their own Java runtime and FFmpeg, so there's nothing else to install. On Linux, JavaFX's audio playback also uses the system's FFmpeg libraries (`sudo apt install ffmpeg`).
+The desktop installers include their own Java runtime and FFmpeg, so there's nothing else to install.
 
 **The first time you open it:**
+- **Android, if you have an earlier version:** remove that one first, because the two are signed with different keys. Its shelf goes with it, so export your shows in **Settings › Library** before you do, and import them afterwards.
 - **macOS:** an unsigned app is stopped by Gatekeeper. Control-click it in Applications and choose **Open**, or allow it in **System Settings › Privacy & Security**.
 - **Windows:** SmartScreen may warn about a new, unsigned installer. Choose **More info › Run anyway**.
 
@@ -35,33 +39,42 @@ The desktop installers include their own Java runtime and FFmpeg, so there's not
   - **Change source** points a show at a different feed or website.
 - **Listening.**
   - It remembers where you were, and **Up Next** collects what you're partway through.
-  - Back 15 and forward 30 seconds, and speeds from 0.8× to 2×.
-  - A sleep timer, from 15 minutes to the end of the episode.
+  - Back 15 and forward 30 seconds, and speeds from 0.5× to 3×.
+  - A sleep timer: 15 to 60 minutes, or the end of the episode.
   - It can play the next episode automatically.
 - **Captions and transcripts.** When a show publishes a transcript (WebVTT, SubRip or the podcast-standard JSON), the current line appears in Now Playing. **Transcript** shows all of it, highlights where you are, and jumps to any line you tap. You can also load a caption file yourself.
 - **Auto captions on Windows, macOS and Linux.** Episodes without captions are captioned on your computer by OpenAI's Whisper models (through whisper.cpp), starting from where you're listening. The speech model downloads once (142 MB for the default), and captions are saved so they load instantly next time. Nothing is sent anywhere.
 - **Pro mode** for auto captions: the model (tiny to large-v3), the spoken language, translating into English, processor threads, beam size, temperature, the silence threshold, the longest caption line, and a vocabulary hint.
-- **Plays more formats.** Android plays MP3, AAC, Opus, Ogg, FLAC and WAV. The desktop app plays MP3, AAC and WAV directly, and converts Opus, Ogg, FLAC, WebM, WMA and other formats with its built-in FFmpeg before playing them.
+- **Plays more formats.** MP3, AAC, Opus, Ogg, FLAC and WAV play on every system. The desktop app also plays WebM, WMA and others, through its built-in FFmpeg.
 - **OPML import and export,** to bring your shows from another podcast app or take them to one.
 - **In English, 简体中文 and 日本語.** Settings › Language follows the system by default. The interface, dates, durations and messages change language. Podcast titles and descriptions stay as their publishers wrote them.
 - **Use it on your phone from your computer.** With Settings › Use on your phone turned on, the desktop app gives a private link and a QR code. Opening it on a phone on the same Wi-Fi brings up the phone version of Afterhours, which can be added to the home screen. Feeds, search and websites go through the computer. The phone keeps its own shelf and progress, and auto captions aren’t available there yet.
 - **Background playback on Android,** with lock-screen, notification, headphone and car controls.
 - **Made for Android tablets,** with the manners of an iPad app. See [On Android tablets](#on-android-tablets).
 - **AfterhoursNex Web (`web/`):** the lightest way to run it, in a browser, with a helper that uses only Python's standard library and about 30 MB of memory. Run `python3 web/afterhoursnex-web.py`. Releases include it as `AfterhoursNex-<version>-Web.zip`.
-- **A light desktop player:** the bundled FFmpeg decodes, and Java's own sound output plays. JavaFX is used only if that FFmpeg can't open https addresses.
+- **A light desktop player:** the bundled FFmpeg decodes, and Java's own sound output plays. JavaFX is used only if that FFmpeg can't open https addresses; Opus, Ogg and FLAC are then converted before they play.
 - **Your own audio:** import MP3, AAC, Ogg, Opus, FLAC, WAV and other files; they gather in "On this device".
 - **Update checker:** once a day, a look for a new release on GitHub (Settings › Updates). Builds from GitHub Actions know their repository (the workflow fills in `AppInfo.REPO`); for a local build, set it in Settings › Updates.
-- **The same everywhere:** on Android, Settings › Your computer pairs the phone with the desktop app's phone link, and the phone gets the computer's auto captions and video podcasts over Wi-Fi.
+- **The same everywhere:** on Android, Settings › Your computer pairs the tablet or phone with the desktop app's phone link, so it gets the computer's auto captions and video podcasts over Wi-Fi.
 - **Radio:** public FM and AM stations, live, by region, from the Radio Browser directory.
 - **Topic search:** single episodes about any topic, as well as shows, and a preview of any show before you add it.
-- **Video podcasts as audio (desktop):** YouTube and Bilibili videos, channels and playlists, through yt-dlp if it's installed. yt-dlp isn't bundled, which keeps AfterhoursNex light: install it with `brew install yt-dlp`, `winget install yt-dlp` or `pip install yt-dlp`.
+- **Video podcasts as audio (desktop):** YouTube and Bilibili videos, channels and playlists, through yt-dlp. It isn't bundled, which keeps AfterhoursNex light: **Add video podcasts** in Settings downloads it (about 35 MB). A copy you've installed yourself works too (`brew install yt-dlp`, `winget install yt-dlp` or `pip install yt-dlp`).
 - **Models in Settings:** download, use and delete speech recognition models. With Argos Translate installed (`pip install argostranslate`), the same goes for the translation language packs a local LibreTranslate server uses.
 - **The Afterhours design.** The same look as the Afterhours web app: a sidebar with your shows on wide windows, episode rows with play pills, a floating player bar, and Now Playing over the blurred cover. Light and dark appearance.
-- **An opening animation.** The sunset icon rises, the name is written letter by letter, and the x of "Nex" is drawn in two pen strokes before the slogan appears. A tap skips it, and Settings can turn it off.
+- **An opening animation.** The sunset icon rises, the name is written letter by letter, and the x of "Nex" is drawn in two pen strokes before the slogan appears. A tap skips it, and Settings › Appearance can turn it off. On tablets and phones it plays the first time only, unless you turn it on there.
 
 ## On Android tablets
 
 On a tablet AfterhoursNex is laid out and moves the way apps do on iPadOS. Phones get the same app, with tabs at the bottom.
+
+<p>
+  <img src="assets/tablet-now-playing.jpg" width="70%" alt="Now Playing: the cover and the controls, beside the captions">
+  <img src="assets/tablet-upright.jpg" width="27.3%" alt="The Library on a tablet held upright, with tabs along the top">
+</p>
+<p>
+  <img src="assets/tablet-menu.jpg" width="49%" alt="An episode that's being held: it lifts off the page, with its menu below it">
+  <img src="assets/tablet-dark.jpg" width="49%" alt="A show's page in dark mode">
+</p>
 
 - **It fits the window.**
   - **Wide:** a floating glass sidebar with your shows, beside the page. Hide it when you want the room.
@@ -75,6 +88,7 @@ On a tablet AfterhoursNex is laid out and moves the way apps do on iPadOS. Phone
 - **Settings** is a list with the chosen part beside it.
 - **Several windows.** Hold a show and choose **Open in a new window**, or use the app beside another one.
 - **Drag and drop.** Drop audio files, OPML files or links from another app onto the window.
+- **Light.** The app is 3.8 MB. Listen Now is all there from the first moment, and the rest of your shelf is read in the background. While it plays, several minutes are fetched at a time, so the Wi-Fi can rest in between.
 - **With Android itself.**
   - **Links and files:** open or share podcast links, feeds, audio and OPML files with AfterhoursNex.
   - **Hold the app's icon** for Search, Library, or to carry on listening.
@@ -137,10 +151,11 @@ The app's name, version, icons and installer options are set in `desktopApp/buil
 
 ### All of them at once, on GitHub
 
-The **AfterhoursNex** workflow (`.github/workflows/kmp.yml`) runs on every change to this folder:
+The **AfterhoursNex** workflow (`.github/workflows/kmp.yml`) runs on every push:
 1. It tests the shared core.
-2. It builds the Android app.
-3. It builds the `.exe` and `.msi` on Windows, the `.dmg` on macOS and the `.deb` on Linux.
+2. It builds the Android `.apk` and `.aab`.
+3. It builds the `.exe`, the `.msi` and a portable `.zip` on Windows, the `.dmg` on macOS, and the `.deb`, the `.rpm` and a portable `.tar.gz` on Linux.
+4. It packs AfterhoursNex Web.
 
 Each run's files appear under its **Artifacts**. To publish a release with everything attached, push a version tag:
 
@@ -149,7 +164,9 @@ git tag nex-v1.3.0
 git push origin nex-v1.3.0
 ```
 
-The release uses this folder's `RELEASE_NOTES.md` as its description and includes `SHA256SUMS.txt`.
+Or do it on GitHub's website: draft a new release on the Releases page, type the new tag, leave the description empty and publish it. The tag has to start with `nex-v`.
+
+Either way, the workflow builds every package and adds the files to the release in about ten minutes, with `SHA256SUMS.txt`, and `RELEASE_NOTES.md` as the description.
 
 ### Android (.apk and .aab)
 
@@ -167,7 +184,7 @@ Release builds are signed with your key when these environment variables are set
 | `ANDROID_KEY_ALIAS` | The key's alias |
 | `ANDROID_KEY_PASSWORD` | The key's password |
 
-Without them, release builds use Android's debug key. That's fine for installing on your own devices, but Google Play needs your own key. To make one (keep it safe: every update has to be signed with the same key):
+Without them, release builds use Android's debug key. That's fine for trying the app, but not for updates: GitHub makes a new debug key for every build, and Android won't install an update signed with a different key from the version before it. Google Play needs your own key as well. To make one (keep it safe: every update has to be signed with it):
 
 ```
 keytool -genkeypair -v -keystore afterhoursnex.jks -alias afterhoursnex -keyalg RSA -keysize 4096 -validity 10000
@@ -223,23 +240,24 @@ The tag release on GitHub covers every platform at once. Beyond it, each platfor
 
 ### Changing the version
 
-Update these three places together:
+Update these four places together:
 - `AppInfo.VERSION` in `shared/src/commonMain/kotlin/app/afterhours/core/Model.kt`
 - `versionName`, and a higher `versionCode`, in `androidApp/build.gradle.kts`
 - `packageVersion` in `desktopApp/build.gradle.kts`
+- `VERSION` in `web/afterhoursnex-web.py`
 
 macOS requires the version to be three numbers with the first above 0, such as `1.0.1`.
 
 ### Releasing a new version
 
-1. Change the version in the three places above, and write what's new at the top of `RELEASE_NOTES.md`.
+1. Change the version in the four places above, and write what's new at the top of `RELEASE_NOTES.md`.
 2. Test it on your own computer:
    - `./gradlew :shared:desktopTest` runs the core's tests.
    - `./gradlew :desktopApp:run` starts the app: play an episode, open Now Playing, try captions, speeds and the sleep timer, and switch languages and light or dark.
    - `./gradlew :desktopApp:packageDistributionForCurrentOS` makes your system's installer: install it and open the installed app once.
    - With an Android tablet or phone connected, `./gradlew :androidApp:installDebug` puts the app on it. Turn it, share the screen with another app, and try it with a keyboard.
 3. Commit and push. The workflow builds every package; check that the run is green, and try the files under its **Artifacts**.
-4. Tag the release, and push the tag:
+4. Tag the release, and push the tag (or publish a release with that tag on GitHub's website):
    ```
    git tag nex-v1.3.0
    git push origin nex-v1.3.0
@@ -259,9 +277,11 @@ macOS requires the version to be three numbers with the first above 0, such as `
 | `shared/src/commonMain/kotlin/app/afterhours/ui` | The interface, in Compose: every screen, Now Playing and the opening animation |
 | `shared/src/commonTest`, `shared/src/desktopTest` | Tests for the core |
 | `androidApp` | Android: the shared interface in one or more windows, Media3 for background playback and system controls, and what other apps send |
-| `desktopApp` | Windows, macOS and Linux: the shared interface in a native window, with JavaFX playing the audio, plus the installer settings and icons |
+| `desktopApp` | Windows, macOS and Linux: the shared interface in a native window, with the bundled FFmpeg playing the audio, plus the installer settings and icons |
+| `web` | AfterhoursNex Web: the browser version, with its Python helper |
 | `shared/src/commonMain/composeResources` | The app icon, the Liberation Serif font used by the opening animation, and the Inter font used on tablets and phones |
-| `assets` | The animated banner (`afterhoursnex-intro.svg`), and the same as a GIF and a still PNG |
+| `assets` | The animated banner (`afterhoursnex-intro.svg`), the same as a GIF and a still PNG, and the pictures of the tablet app on this page |
+| `brand` | The scripts that make the banner and the promotional films |
 | `licenses` | The fonts' licenses, and the other components |
 
 The project's versions are pinned in `gradle/libs.versions.toml`:
@@ -296,11 +316,18 @@ AfterhoursNex is built on open-source software, including Kotlin, Compose Multip
 ## Your data
 
 - **Your library, progress and settings stay on your device:**
-  - on Android, in the app's private storage
+  - on Android, in the app's private storage. If you use Android's own backup, it keeps a copy of your shelf, your place in each episode, your settings and covers.
   - on Windows, in `%APPDATA%\AfterhoursNex`
   - on macOS, in `~/Library/Application Support/AfterhoursNex`
   - on Linux, in `~/.local/share/afterhoursnex`
-- **No account, no tracking.** AfterhoursNex only connects to the podcasts you follow, their websites, Apple's public podcast directory when it looks for shows, and Hugging Face once, to download a speech model for auto captions.
+- **No account, no tracking.** AfterhoursNex only connects to what it needs:
+  - the podcasts you follow, and their websites
+  - Apple's public podcast directory, when it looks for shows and episodes
+  - Radio Browser and the stations you play, for Radio
+  - GitHub, once a day, to look for a new version (Settings › Updates turns this off)
+  - MyMemory, or your own LibreTranslate server, if you turn on caption translation: it's sent the lines to translate
+  - your own computer, once you've connected it in Settings › Your computer
+  - on a computer, Hugging Face once, to download a speech model for auto captions; and GitHub and the video sites, if you add video podcasts
 - **Auto captions stay on your computer.** The audio is recognised locally; the speech models are kept in the data folder above, under `models`.
 - **Phone access is off until you turn it on.** It only listens on your computer’s address on the local network, and only answers phones that opened the private link. **New link** signs every phone out. The link’s key is kept in the data folder, in `phone.properties`.
   - Your firewall may ask whether to allow AfterhoursNex. Allow it on private networks only.

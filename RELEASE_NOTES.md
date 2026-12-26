@@ -71,7 +71,7 @@ These help on Windows, macOS and Linux as well. The Android app is also a fifth 
 
 - **macOS:** if the build isn't signed, macOS says it can't check the app. Control-click AfterhoursNex in Applications and choose **Open**, or allow it in **System Settings › Privacy & Security**.
 - **Windows:** if SmartScreen stops the installer, choose **More info › Run anyway**.
-- **Linux:** install with `sudo apt install ./afterhoursnex_1.3.0-1_amd64.deb`. Audio needs the FFmpeg libraries (`sudo apt install ffmpeg`).
+- **Linux:** install with `sudo apt install ./afterhoursnex_1.3.0-1_amd64.deb`.
 - **Android:** open the APK on your tablet or phone and allow installing apps from that source.
 
 ## Known limitations
@@ -80,8 +80,8 @@ These help on Windows, macOS and Linux as well. The Android app is also a fifth 
 - On Android, auto captions need a connected computer, and work for episodes from the web, not for files imported on the tablet or phone.
 - On tablets and phones the opening animation plays the first time only. Settings › Appearance can bring it back.
 - AfterhoursNex starts with a fresh shelf; it doesn't read an Afterhours library.
-- Video podcasts need yt-dlp on your computer (`brew install yt-dlp`, `winget install yt-dlp` or `pip install yt-dlp`). On a tablet or phone, they and auto captions come from your computer once you've connected it in Settings › Your computer.
-- On desktop, media keys and the system's Now Playing controls aren't connected yet. Episodes in Opus, Ogg or FLAC take a moment to convert before they start.
+- Video podcasts need yt-dlp on your computer. **Add video podcasts** in Settings downloads it there. On a tablet or phone, they and auto captions come from your computer once you've connected it in Settings › Your computer.
+- On desktop, media keys and the system's Now Playing controls aren't connected yet.
 
 ## What was new in 1.2.0
 
@@ -199,5 +199,5 @@ These help on Windows, macOS and Linux as well. The Android app is also a fifth 
 - **Captions and transcripts.** Shows' own transcripts (WebVTT, SubRip and podcast JSON) appear line by line in Now Playing, rolling like lyrics, and any line you tap jumps there. You can load caption files too.
 - **Auto captions on desktop.** Whisper, running on your computer through whisper.cpp, captions episodes that have none, starting from where you're listening. The model downloads once, and the captions are saved.
 - **Pro mode** for auto captions, with the model, spoken language, translation into English, threads, beam size, temperature, silence threshold, line length and a vocabulary hint.
-- **More formats.** The desktop app plays Opus, Ogg, FLAC, WebM, WMA and more by converting them with its built-in FFmpeg. Android plays them directly.
+- **More formats.** The desktop app plays Opus, Ogg, FLAC, WebM, WMA and more through its built-in FFmpeg. Android plays MP3, AAC, Opus, Ogg, FLAC and WAV.
 - **OPML import and export.**
