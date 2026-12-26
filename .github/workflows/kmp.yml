@@ -112,7 +112,8 @@ jobs:
       - name: Gather the installers and portable archives
         run: |
           mkdir -p $GITHUB_WORKSPACE/dist
-          find desktopApp/build/compose/binaries/main -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.deb" -o -name "*.rpm" \) -exec cp {} $GITHUB_WORKSPACE/dist/ \;
+          # The portable app's own folder is left out: its small AfterhoursNex.exe can't run without the files beside it.
+          find desktopApp/build/compose/binaries/main -path "*/main/app" -prune -o -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.deb" -o -name "*.rpm" \) -exec cp {} $GITHUB_WORKSPACE/dist/ \;
           VERSION=$(grep -o 'packageVersion = "[^"]*"' desktopApp/build.gradle.kts | cut -d'"' -f2)
           APP=desktopApp/build/compose/binaries/main/app
           case "${{ matrix.portable }}" in

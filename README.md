@@ -263,7 +263,7 @@ macOS requires the version to be three numbers with the first above 0, such as `
    git push origin nex-v1.3.0
    ```
    When every build passes, the workflow publishes the GitHub release with all the files and `SHA256SUMS.txt`.
-5. If a build fails after tagging, fix it, then move the tag to the fix and push it again:
+5. If only the last step, **release**, fails while it adds the files, open the run under **Actions** and choose **Re-run jobs › Re-run failed jobs**. If a build fails after tagging, fix it, then move the tag to the fix and push it again:
    ```
    git tag -d nex-v1.3.0 && git push --delete origin nex-v1.3.0
    git tag nex-v1.3.0 && git push origin nex-v1.3.0
